@@ -1,0 +1,80 @@
+{
+  "tag": "smoke-group",
+  "config": {
+    "corpus": "smiles",
+    "n_records": 400,
+    "n_heldout": 100,
+    "vocab_size": 512,
+    "n_shadows": 8,
+    "clip_C": 1,
+    "mechanism": "vanilla",
+    "noise_b": 1.0,
+    "tau": 0.0,
+    "seed": 0,
+    "group_size": 20
+  },
+  "target_meta": {
+    "vocab_size_requested": 512,
+    "vocab_size_realised": 512,
+    "merges_requested": 256,
+    "merges_realised": 256,
+    "clip_C": 1,
+    "seed": 0,
+    "stopped_early": null,
+    "selector": "vanilla",
+    "eps_per_step": 0.0
+  },
+  "n_groups": 20,
+  "merge_frontier_counts_tail": [],
+  "merges_realised": 256,
+  "attack_vocab_overlap": {
+    "auc": 0.29000000000000004,
+    "tpr_at_1pct_fpr": 0.0,
+    "balanced_accuracy": 0.5,
+    "n_members": 10,
+    "n_non_members": 10,
+    "fpr": [
+      0.0,
+      0.1,
+      0.1,
+      0.4,
+      0.4,
+      0.7,
+      0.7,
+      0.8,
+      0.8,
+      0.9,
+      0.9,
+      1.0,
+      1.0
+    ],
+    "tpr": [
+      0.0,
+      0.0,
+      0.1,
+      0.1,
+      0.2,
+      0.2,
+      0.5,
+      0.5,
+      0.7,
+      0.7,
+      0.8,
+      0.8,
+      1.0
+    ]
+  },
+  "utility": {
+    "bytes_per_token": 3.4165378670788256,
+    "tokens_per_record": 12.94,
+    "vocab_coverage": 0.458984375,
+    "vocab_size": 512
+  },
+  "accountant": null,
+  "scores_summary": {
+    "mean": 0.49786507447809214,
+    "std": 0.03572570196433706,
+    "min": 0.42548944921576537,
+    "max": 0.5682653310625081
+  }
+}
