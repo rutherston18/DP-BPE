@@ -13,6 +13,7 @@ Differences from a stock BPE trainer, both needed for the DP analysis:
    variants run through exactly the same training path and differ only in the
    selection rule. This keeps the comparison honest.
 """
+import heapq
 from collections import Counter
 import numpy as np
 
@@ -174,16 +175,38 @@ class BPETokenizer:
         if not data:
             return []
         parts = [bytes([c]) for c in data]
-        while len(parts) > 1:
-            best, best_rank = None, None
-            for i in range(len(parts) - 1):
-                r = self._ranks.get((parts[i], parts[i + 1]))
-                if r is not None and (best_rank is None or r < best_rank):
-                    best, best_rank = i, r
-            if best is None:
-                break
-            parts[best:best + 2] = [parts[best] + parts[best + 1]]
-        return [self.vocab[p] for p in parts]
+        n = len(parts)
+        prev = [i - 1 for i in range(n)]
+        nxt = [i + 1 for i in range(n)]
+        alive = [True] * n
+        heap = []
+        for i in range(n - 1):
+            r = self._ranks.get((parts[i], parts[i + 1]))
+            if r is not None:
+                heap.append((r, i, i + 1))
+        heapq.heapify(heap)
+        while heap:
+            r, i, j = heapq.heappop(heap)
+            if not alive[i] or j >= n or not alive[j] or nxt[i] != j:
+                continue
+            if self._ranks.get((parts[i], parts[j])) != r:
+                continue
+            parts[i] = parts[i] + parts[j]
+            alive[j] = False
+            k = nxt[j]
+            nxt[i] = k
+            if k < n:
+                prev[k] = i
+            p = prev[i]
+            if p >= 0 and alive[p]:
+                rr = self._ranks.get((parts[p], parts[i]))
+                if rr is not None:
+                    heapq.heappush(heap, (rr, p, i))
+            if k < n and alive[k]:
+                rr = self._ranks.get((parts[i], parts[k]))
+                if rr is not None:
+                    heapq.heappush(heap, (rr, i, k))
+        return [self.vocab[parts[i]] for i in range(n) if alive[i]]
 
     def token_strings(self):
         """Vocabulary as a set of tokens, for the overlap attack."""

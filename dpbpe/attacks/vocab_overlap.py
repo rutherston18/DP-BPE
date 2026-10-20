@@ -42,12 +42,18 @@ def build_matrices(shadow_tokenizers, shadow_members, target_tokenizer, n_record
     return M, A, Tv
 
 
-def score_records(M, A, Tv, chunk=256, progress=None):
+def _auto_chunk(U, budget=30_000_000):
+    """Rows per chunk so a [chunk, U] working array stays near `budget` cells."""
+    return int(max(8, min(256, budget // max(U, 1))))
+
+
+def score_records(M, A, Tv, chunk=None, progress=None):
     """Vocabulary-overlap score for every candidate record. Higher = more member-like."""
     S, U = M.shape
     R = A.shape[1]
     Mi = M.astype(np.int16)
     scores = np.zeros(R, dtype=np.float64)
+    chunk = chunk or _auto_chunk(U)
 
     for lo in range(0, R, chunk):
         hi = min(lo + chunk, R)
@@ -99,7 +105,7 @@ def evaluate(scores, member_ids, n_records, low_fpr=0.01):
     }
 
 
-def score_records_hitrate(M, A, Tv, chunk=256):
+def score_records_hitrate(M, A, Tv, chunk=None):
     """Direct distinctive-token hit rate: a record-level alternative to Jaccard.
 
     Why this exists. Tong et al.'s score is a Jaccard similarity between whole
@@ -124,6 +130,7 @@ def score_records_hitrate(M, A, Tv, chunk=256):
     R = A.shape[1]
     Mi = M.astype(np.int16)
     scores = np.zeros(R, dtype=np.float64)
+    chunk = chunk or _auto_chunk(U)
 
     for lo in range(0, R, chunk):
         hi = min(lo + chunk, R)
@@ -145,7 +152,7 @@ def score_records_hitrate(M, A, Tv, chunk=256):
     return scores
 
 
-def distinctive_token_stats(M, A, chunk=256):
+def distinctive_token_stats(M, A, chunk=None):
     """Diagnostic: how many distinctive tokens does a candidate even have?
 
     If this is ~0 the attack has no material to work with, and a null result
@@ -155,6 +162,7 @@ def distinctive_token_stats(M, A, chunk=256):
     R = A.shape[1]
     Mi = M.astype(np.int16)
     n_in = np.zeros(R)
+    chunk = chunk or _auto_chunk(U)
     for lo in range(0, R, chunk):
         hi = min(lo + chunk, R)
         inm = A[:, lo:hi].T
@@ -167,25 +175,30 @@ def distinctive_token_stats(M, A, chunk=256):
             "max": float(n_in.max())}
 
 
-def record_token_matrix(records, groups, token_list, max_len=None):
-    """Boolean [n_groups, U]: does token t occur as a substring of this candidate?
+def score_records_causal(M, A, Tv, records, groups, token_list, chunk=None):
+    """Distinctive-token hit rate restricted to tokens the candidate contains.
 
-    This is the causal filter the plain distinctive-token test lacks. A token
-    present in only one or two shadow vocabularies counts as "distinctive" for
-    every record those shadows were trained on, whether or not that record had
-    anything to do with it -- which is why the record-level diagnostic reports
-    ~1250 distinctive tokens per record while the attack still reads chance.
-    A record can only have *caused* a token that actually occurs inside it.
+    Same statistic as `score_records_hitrate`, but the distinctive sets are
+    intersected with the tokens that actually occur inside the candidate, so
+    only tokens the candidate could plausibly have caused are counted. Without
+    that filter the distinctive set is dominated by rare tokens that happen to
+    sit in one or two shadow vocabularies for reasons unrelated to the record.
+
+    Computed sparsely, one candidate at a time: a candidate contains on the
+    order of a thousand tokens out of a universe that reaches millions at large
+    V and large shadow counts, so densifying over the universe is both the
+    memory and the time bottleneck. We slice M to just the occurring columns.
     """
     import numpy as np
-    U = len(token_list)
+    S, U = M.shape
+    R = A.shape[1]
     index = {t: i for i, t in enumerate(token_list)}
-    if max_len is None:
-        max_len = max((len(t) for t in token_list), default=1)
-    out = np.zeros((len(groups), U), dtype=bool)
-    for gi, rec_ids in enumerate(groups):
+    max_len = max((len(t) for t in token_list), default=1)
+    scores = np.zeros(R, dtype=np.float64)
+
+    for gi in range(R):
         hits = set()
-        for rid in rec_ids:
+        for rid in groups[gi]:
             b = records[int(rid)]
             b = b.encode("utf-8") if isinstance(b, str) else b
             n = len(b)
@@ -194,35 +207,18 @@ def record_token_matrix(records, groups, token_list, max_len=None):
                     j = index.get(b[i:i + L])
                     if j is not None:
                         hits.add(j)
-        if hits:
-            out[gi, list(hits)] = True
-    return out
-
-
-def score_records_causal(M, A, Tv, occurs, chunk=256):
-    """Distinctive-token hit rate restricted to tokens the candidate contains.
-
-    Same statistic as `score_records_hitrate`, but the distinctive sets are
-    intersected with `occurs` (from `record_token_matrix`), so only tokens the
-    candidate could plausibly have caused are counted.
-    """
-    import numpy as np
-    Mi = M.astype(np.int16)
-    R = A.shape[1]
-    scores = np.zeros(R, dtype=np.float64)
-    for lo in range(0, R, chunk):
-        hi = min(lo + chunk, R)
-        inm = A[:, lo:hi].T
-        tin = (inm.astype(np.int16) @ Mi) > 0
-        tout = ((~inm).astype(np.int16) @ Mi) > 0
-        occ = occurs[lo:hi]
-        dist_in = tin & ~tout & occ
-        dist_out = tout & ~tin & occ
-        nin = dist_in.sum(1).astype(np.float64)
-        nout = dist_out.sum(1).astype(np.float64)
-        hin = (dist_in & Tv[None, :]).sum(1).astype(np.float64)
-        hout = (dist_out & Tv[None, :]).sum(1).astype(np.float64)
-        rin = np.divide(hin, nin, out=np.zeros_like(hin), where=nin > 0)
-        rout = np.divide(hout, nout, out=np.zeros_like(hout), where=nout > 0)
-        scores[lo:hi] = rin - rout
+        if not hits:
+            continue
+        idx = np.fromiter(hits, dtype=np.int64, count=len(hits))
+        sub = M[:, idx]                      # [S, k] -- only occurring tokens
+        inm = A[:, gi]
+        tin = sub[inm].any(0) if inm.any() else np.zeros(idx.size, bool)
+        tout = sub[~inm].any(0) if (~inm).any() else np.zeros(idx.size, bool)
+        dist_in = tin & ~tout
+        dist_out = tout & ~tin
+        tv = Tv[idx]
+        nin, nout = dist_in.sum(), dist_out.sum()
+        rin = float((dist_in & tv).sum()) / nin if nin else 0.0
+        rout = float((dist_out & tv).sum()) / nout if nout else 0.0
+        scores[gi] = rin - rout
     return scores
