@@ -113,13 +113,15 @@ def select_private(nominations, eps, delta, per_record_cap, n_add, rng):
     sensitivity is that cap. Adding Lap(cap/eps) to every candidate's record
     count and releasing those clearing
 
-        tau = 1 + (cap/eps) * ln(1/(2 delta))
+        tau = 1 + (cap/eps) * ln(cap/(2 delta))
 
     gives (eps, delta)-DP for a SINGLE round. No composition: this is one query,
     not T of them.
     """
     b = per_record_cap / eps
-    tau = 1.0 + b * math.log(1.0 / (2.0 * delta))
+    # Union bound over the <= cap candidates a record can create alone;
+    # identical to the textbook 1/(2 delta) form at cap = 1.
+    tau = 1.0 + b * math.log(per_record_cap / (2.0 * delta))
     cands = list(nominations.keys())
     counts = np.array([len(nominations[c]) for c in cands], dtype=np.float64)
     noisy = counts + rng.laplace(0.0, b, size=counts.shape[0])

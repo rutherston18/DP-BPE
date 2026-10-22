@@ -100,6 +100,68 @@ def admission_delta(tau, b, clip_C=1):
     return 0.5 * math.exp(-(tau - clip_C) / b)
 
 
+def new_pair_tail(t, b, noisy_threshold):
+    """P(C + Lap(b) >= tau [+ Lap(b)]) for t = tau - C >= 0."""
+    if t <= 0:
+        return 0.5
+    if noisy_threshold:  # tail of the difference of two Laplace(b)
+        return 0.5 * math.exp(-t / b) * (1 + t / (2 * b))
+    return 0.5 * math.exp(-t / b)
+
+
+def threshold_claim(T, b, tau, clip_C, k_max, noisy_threshold, delta_prime=1e-6):
+    """(eps, delta) of T adaptive steps of thresholded Laplace RNM.
+
+    Per step: eps0 = C/b (monotone RNM; clipped counts only grow when a record
+    is added). delta0 = k_max * new_pair_tail: the chance that any of the at
+    most k_max pairs that exist only because of the added record clears the
+    bar. On the complement the outputs on D and D+r coincide exactly.
+
+    Without a noisy threshold the stop step is not C/b-DP (see
+    ThresholdedLaplaceRNM); it happens at most once, so we add its worst-case
+    cost k_max*C/b to the total and report it separately.
+    """
+    eps0 = clip_C / b
+    d0 = min(1.0, k_max * new_pair_tail(tau - clip_C, b, noisy_threshold))
+    tot = total_epsilon(T, eps0, delta_prime)
+    stop_cost = 0.0 if noisy_threshold else k_max * clip_C / b
+    eps = tot["best"] + stop_cost
+    delta = T * d0 + (delta_prime if tot["which"] == "advanced" else 0.0)
+    return {"eps": eps, "delta": min(delta, 1.0), "eps0": eps0, "delta0": d0, "T": T,
+            "composition": tot["which"], "stop_step_cost": stop_cost,
+            "eps_ignoring_stop_step": tot["best"]}
+
+
+def threshold_params_for_target(eps, delta, T_max, clip_C, k_max, noisy_threshold):
+    """Noise b and threshold tau that make T_max steps (eps, delta)-DP.
+
+    Half of delta goes to advanced composition's delta', half to the T_max
+    per-step new-pair terms; whichever of basic/advanced composition allows
+    the smaller noise is used. The stop-step cost of a NON-noisy threshold is
+    deliberately not budgeted here: that is the naive design we audit, and
+    `threshold_claim` reports the corrected total alongside it.
+    """
+    best = None
+    for mode, dp in (("basic", 0.0), ("advanced", delta / 2)):
+        d0 = (delta - dp) / T_max
+        lo, hi = 1e-3, 1e9  # bisect on b: eps is decreasing in b
+        for _ in range(200):
+            b = math.sqrt(lo * hi)
+            e0 = clip_C / b
+            e = (basic(T_max, e0) if mode == "basic" else advanced(T_max, e0, dp))
+            lo, hi = (lo, b) if e <= eps else (b, hi)
+        b = hi
+        # smallest tau with k_max * tail(tau - C) <= d0
+        tlo, thi = 0.0, 1e12
+        for _ in range(200):
+            t = (tlo + thi) / 2
+            tlo, thi = (tlo, t) if k_max * new_pair_tail(t, b, noisy_threshold) <= d0 else (t, thi)
+        cand = {"b": b, "tau": clip_C + thi, "composition": mode, "delta_prime": dp}
+        if best is None or cand["b"] < best["b"]:
+            best = cand
+    return best
+
+
 def tau_for_delta(delta, b, clip_C=1):
     """Smallest threshold achieving a target single-record admission probability."""
     if delta >= 0.5:

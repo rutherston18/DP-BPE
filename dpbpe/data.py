@@ -71,9 +71,90 @@ def make_synthetic_logs(n, seed=0, repeats=1, unique_id_rate=1.0):
     return out
 
 
+LOGHUB = RAW / "loghub"
+BGL_POOL = 60000
+
+
+def _bgl_message(line, max_line_bytes):
+    """Drop BGL's first field (the anomaly label added by the dataset authors,
+    not part of the log) and cap the line at `max_line_bytes`. The cap is a
+    public, data-independent bound on record length, which the DP accounting
+    needs: a record of L bytes can introduce at most L-1 new byte pairs."""
+    msg = line.rstrip("\n").split(" ", 1)[-1]
+    return msg.encode("utf-8")[:max_line_bytes].decode("utf-8", "ignore")
+
+
+def load_bgl(n, seed=0, unit="line", lines_per_node=8, max_line_bytes=512, path=None):
+    """Real BGL supercomputer logs from Loghub (Zenodo 8196385, CC-BY-4.0).
+
+    unit="line": one log line = one record (directly comparable to SMILES).
+    unit="node": one machine = one record, built from `lines_per_node` of that
+                 node's lines drawn uniformly at random, kept in time order.
+                 Only nodes with at least that many lines are eligible.
+
+    Streams the 743 MB file twice instead of loading it, and caches the drawn
+    sample, because a full in-memory node grouping costs ~1.5 GB.
+    """
+    # Always draw the same fixed-size pool and slice it, so runs that ask for
+    # different n (e.g. the expansion run's extra public slice) see the same
+    # records in the same order.
+    pool = max(n, BGL_POOL)
+    path = Path(path) if path else LOGHUB / "BGL.log"
+    cache = LOGHUB / "cache" / (f"bgl-{unit}-pool{pool}-seed{seed}-L{max_line_bytes}"
+                                + (f"-K{lines_per_node}" if unit == "node" else "") + ".txt")
+    if cache.exists():
+        recs = cache.read_text().split("\x1e")
+        return recs[:n]
+
+    rng = random.Random(seed)
+    if unit == "line":
+        with open(path, errors="replace") as f:
+            total = sum(1 for _ in f)
+        chosen = set(rng.sample(range(total), pool))
+        recs = []
+        with open(path, errors="replace") as f:
+            for i, line in enumerate(f):
+                if i in chosen:
+                    recs.append(_bgl_message(line, max_line_bytes))
+        rng.shuffle(recs)
+    elif unit == "node":
+        from collections import Counter
+        node_of = lambda line: (line.split(None, 4) + [""] * 4)[3]
+        with open(path, errors="replace") as f:
+            per_node = Counter(node_of(l) for l in f)
+        eligible = sorted(k for k, c in per_node.items() if c >= lines_per_node and k != "NULL")
+        nodes = rng.sample(eligible, pool)
+        want = {k: set(rng.sample(range(per_node[k]), lines_per_node)) for k in nodes}
+        seen, picked = Counter(), {k: [] for k in nodes}
+        with open(path, errors="replace") as f:
+            for line in f:
+                k = node_of(line)
+                if k in want:
+                    if seen[k] in want[k]:
+                        picked[k].append(_bgl_message(line, max_line_bytes))
+                    seen[k] += 1
+        recs = ["\n".join(picked[k]) for k in nodes]
+    else:
+        raise ValueError(f"unknown unit {unit!r}")
+
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text("\x1e".join(recs))
+    return recs[:n]
+
+
+def max_record_bytes(name, **kw):
+    """Public upper bound on record length in bytes, for the DP delta term."""
+    if name == "bgl":
+        L = kw.get("max_line_bytes", 512)
+        return L if kw.get("unit", "line") == "line" else kw.get("lines_per_node", 8) * (L + 1)
+    return None
+
+
 def get_corpus(name, n, seed=0, **kw):
     if name == "smiles":
         return load_smiles(n=n, seed=seed)
     if name == "logs":
         return make_synthetic_logs(n, seed=seed, **kw)
+    if name == "bgl":
+        return load_bgl(n, seed=seed, **kw)
     raise ValueError(f"unknown corpus {name!r}")

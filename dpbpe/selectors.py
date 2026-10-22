@@ -77,23 +77,34 @@ class ThresholdedLaplaceRNM(LaplaceRNM):
     candidate universe. If nothing clears tau the merge loop stops early, so
     the realised vocabulary can be smaller than `vocab_size` -- that shortfall
     is itself a utility measurement, not a bug.
+
+    With `noisy_threshold=False` (the original, Exp 8) tau is a constant. Then
+    the STOP outcome -- every noisy count below tau -- has probability
+    prod_i F(tau - c_i), and one record shifts every pair it touches, so the
+    stop step is only (k*C/b)-DP for a record with k pairs, not (C/b)-DP.
+    `noisy_threshold=True` compares against tau + Lap(b) instead, which makes
+    STOP an ordinary noised RNM candidate with a constant (hence monotone)
+    count, and restores the C/b per-step bound.
     """
     name = "laplace_rnm_threshold"
 
-    def __init__(self, b, tau, clip_C=1):
+    def __init__(self, b, tau, clip_C=1, noisy_threshold=False):
         super().__init__(b, clip_C)
         self.tau = float(tau)
+        self.noisy_threshold = bool(noisy_threshold)
 
     def select(self, counts, alive, rng):
         n = counts.shape[0]
         noisy = counts.astype(np.float64) + rng.laplace(0.0, self.b, size=n)
         noisy[~alive] = -np.inf
         best = int(np.argmax(noisy))
-        if not np.isfinite(noisy[best]) or noisy[best] < self.tau:
+        bar = self.tau + (rng.laplace(0.0, self.b) if self.noisy_threshold else 0.0)
+        if not np.isfinite(noisy[best]) or noisy[best] < bar:
             return None
         return best
 
     def describe(self):
         d = super().describe()
         d["tau"] = self.tau
+        d["noisy_threshold"] = self.noisy_threshold
         return d

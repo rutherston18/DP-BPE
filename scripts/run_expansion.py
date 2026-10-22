@@ -37,6 +37,8 @@ def main():
     p.add_argument("--baseline-only", action="store_true",
                    help="Public base vocabulary with no private expansion: the "
                         "eps=0 control. Should read chance.")
+    p.add_argument("--corpus", default="smiles", choices=["smiles", "bgl"])
+    p.add_argument("--record-unit", default="line", choices=["line", "node"])
     p.add_argument("--tag", default=None)
     a = p.parse_args()
 
@@ -45,7 +47,8 @@ def main():
     print(f"=== {tag} ===", flush=True)
 
     total = a.n_records + a.n_heldout + a.n_public
-    allrecs = data.load_smiles(n=total, seed=a.seed)
+    kw = {"unit": a.record_unit} if a.corpus == "bgl" else {}
+    allrecs = data.get_corpus(a.corpus, total, seed=a.seed, **kw)
     records = allrecs[: a.n_records]
     heldout = allrecs[a.n_records: a.n_records + a.n_heldout]
     public = allrecs[a.n_records + a.n_heldout:]

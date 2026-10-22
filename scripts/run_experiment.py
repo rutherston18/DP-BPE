@@ -28,7 +28,8 @@ def make_selector(cfg):
     if m == "laplace":
         return LaplaceRNM(b=cfg["noise_b"], clip_C=cfg["clip_C"])
     if m == "laplace_threshold":
-        return ThresholdedLaplaceRNM(b=cfg["noise_b"], tau=cfg["tau"], clip_C=cfg["clip_C"])
+        return ThresholdedLaplaceRNM(b=cfg["noise_b"], tau=cfg["tau"], clip_C=cfg["clip_C"],
+                                     noisy_threshold=cfg.get("noisy_threshold", False))
     raise ValueError(f"unknown mechanism {m!r}")
 
 
@@ -51,7 +52,7 @@ def _rehydrate(packed):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--corpus", default="smiles", choices=["smiles", "logs"])
+    p.add_argument("--corpus", default="smiles", choices=["smiles", "logs", "bgl"])
     p.add_argument("--n-records", type=int, default=10000)
     p.add_argument("--n-heldout", type=int, default=2000)
     p.add_argument("--vocab-size", type=int, default=4096)
@@ -77,12 +78,42 @@ def main():
                         "measures where tokenizer MIA stops working.")
     p.add_argument("--log-repeats", type=int, default=1)
     p.add_argument("--log-unique-rate", type=float, default=1.0)
+    p.add_argument("--record-unit", default="line", choices=["line", "node"],
+                   help="BGL only: one log line, or one machine's lines, per record.")
+    p.add_argument("--lines-per-node", type=int, default=8)
+    p.add_argument("--max-line-bytes", type=int, default=512)
+    p.add_argument("--noisy-threshold", action="store_true",
+                   help="laplace_threshold: compare against tau + Lap(b), not tau.")
+    p.add_argument("--target-eps", type=float, default=None,
+                   help="laplace_threshold: derive b and tau so that the MAX number of "
+                        "requested merges is (target-eps, target-delta)-DP.")
+    p.add_argument("--target-delta", type=float, default=1e-6)
     a = p.parse_args()
 
     cfg = {"corpus": a.corpus, "n_records": a.n_records, "n_heldout": a.n_heldout,
            "vocab_size": a.vocab_size, "n_shadows": a.n_shadows, "clip_C": a.clip_C,
            "mechanism": a.mechanism, "noise_b": a.noise_b, "tau": a.tau, "seed": a.seed,
-           "group_size": a.group_size}
+           "group_size": a.group_size, "noisy_threshold": a.noisy_threshold,
+           "target_eps": a.target_eps, "target_delta": a.target_delta}
+    if a.corpus == "bgl":
+        cfg.update(record_unit=a.record_unit, lines_per_node=a.lines_per_node,
+                   max_line_bytes=a.max_line_bytes)
+
+    # Public bound on distinct byte pairs one record can introduce: its length - 1.
+    k_max = None
+    if a.corpus == "bgl":
+        k_max = data.max_record_bytes("bgl", unit=a.record_unit, lines_per_node=a.lines_per_node,
+                                      max_line_bytes=a.max_line_bytes) - 1
+    T_max = a.vocab_size - 256
+    if a.mechanism == "laplace_threshold" and a.target_eps is not None:
+        if k_max is None:
+            raise SystemExit("--target-eps needs a public record-length bound (use --corpus bgl)")
+        prm = accountant.threshold_params_for_target(a.target_eps, a.target_delta, T_max,
+                                                     max(a.clip_C, 1), k_max, a.noisy_threshold)
+        a.noise_b, a.tau = prm["b"], prm["tau"]
+        cfg.update(noise_b=a.noise_b, tau=a.tau, delta_prime=prm["delta_prime"])
+        print(f"derived b={a.noise_b:.2f} tau={a.tau:.1f} for eps={a.target_eps} "
+              f"delta={a.target_delta} over T_max={T_max} ({prm['composition']})", flush=True)
     tag = a.tag or (f"{a.corpus}-{a.mechanism}-N{a.n_records}-V{a.vocab_size}"
                     f"-S{a.n_shadows}-G{a.group_size}-C{a.clip_C}-seed{a.seed}")
     print(f"=== {tag} ===", flush=True)
@@ -90,6 +121,9 @@ def main():
     kw = {}
     if a.corpus == "logs":
         kw = {"repeats": a.log_repeats, "unique_id_rate": a.log_unique_rate}
+    if a.corpus == "bgl":
+        kw = {"unit": a.record_unit, "lines_per_node": a.lines_per_node,
+              "max_line_bytes": a.max_line_bytes}
     allrecs = data.get_corpus(a.corpus, a.n_records + a.n_heldout, seed=a.seed, **kw)
     records = allrecs[: a.n_records]
     heldout = allrecs[a.n_records:]
@@ -154,22 +188,38 @@ def main():
     # Record the audit alongside the claim: an accountant gives an upper bound
     # on epsilon, a measured attack gives a lower bound, and the pair is what
     # tells you whether the accounting is trustworthy.
-    audit = None
-    if res_fe:
-        audit = {
-            "attack": "frequency_estimation",
-            "eps_lower_bound_95ci": accountant.empirical_epsilon_lower_bound(
-                res_fe["tpr_at_1pct_fpr"], 0.01,
-                res_fe.get("n_members") or n_groups // 2,
-                res_fe.get("n_non_members") or n_groups // 2, delta=1e-6),
-        }
-
     T = len(target.merges)
     acct = None
-    if a.mechanism != "vanilla":
+    audit_delta = 1e-6
+    if a.mechanism == "laplace_threshold" and k_max is not None:
+        C = max(cfg["clip_C"], 1)
+        dp = cfg.get("delta_prime", 1e-6) or 1e-6
+        # Strict: charge every requested merge (the stopping point is data-dependent).
+        # Realised: charge only merges made, plus the stop step if it happened.
+        T_real = T + (1 if target.meta.get("stopped_early") else 0)
+        acct = {"strict": accountant.threshold_claim(T_max, a.noise_b, a.tau, C, k_max,
+                                                     a.noisy_threshold, dp),
+                "realised": accountant.threshold_claim(T_real, a.noise_b, a.tau, C, k_max,
+                                                       a.noisy_threshold, dp),
+                "k_max": k_max}
+        acct["best"] = acct["strict"]["eps"]
+        acct["which"] = "strict"
+        acct["eps0"] = C / a.noise_b
+        audit_delta = acct["strict"]["delta"]
+    elif a.mechanism != "vanilla":
         eps0 = max(cfg["clip_C"], 1) / a.noise_b
         acct = accountant.total_epsilon(T, eps0)
         acct["eps0"] = eps0
+
+    audit = None
+    if res_fe:
+        audit = {
+            "attack": "frequency_estimation", "delta_used": audit_delta,
+            "eps_lower_bound_95ci": accountant.empirical_epsilon_lower_bound(
+                res_fe["tpr_at_1pct_fpr"], 0.01,
+                res_fe.get("n_members") or n_groups // 2,
+                res_fe.get("n_non_members") or n_groups // 2, delta=audit_delta),
+        }
 
     tail = [m["clipped_count"] for m in (target.merge_stats or [])][-20:]
     out = {"tag": tag, "config": cfg, "target_meta": target.meta,
@@ -202,7 +252,12 @@ def main():
     print(f"merge frontier tail : {tail[-8:]}  (clipped counts of last merges)")
     if audit:
         print(f"audited eps >=      : {audit['eps_lower_bound_95ci']:.3f}  (95% CI, from Freq-Est)")
-    if acct:
+    if acct and "strict" in acct:
+        for k in ("strict", "realised"):
+            c = acct[k]
+            print(f"claim [{k:8s}]   : eps {c['eps']:.3f} delta {c['delta']:.2e} (T={c['T']}, "
+                  f"stop-step cost {c['stop_step_cost']:.3f}, ignoring it {c['eps_ignoring_stop_step']:.3f})")
+    elif acct:
         print(f"epsilon (best)      : {acct['best']:.2f} via {acct['which']} (eps0={acct['eps0']:.2e}, T={T})")
     print(f"saved -> {path}")
 
