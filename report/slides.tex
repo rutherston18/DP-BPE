@@ -1,0 +1,421 @@
+% Same format as the proposal deck: Beamer, Madrid theme, 4:3, 10pt.
+\documentclass[10pt]{beamer}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+
+\usetheme{Madrid}
+\setbeamertemplate{navigation symbols}{}
+\setbeamersize{text margin left=4mm,text margin right=4mm}
+\setbeamerfont{frametitle}{size=\normalsize}
+\setbeamerfont{title}{size=\large}
+\setbeamerfont{subtitle}{size=\small}
+
+\newcommand{\eps}{\varepsilon}
+\newcommand{\Lap}{\mathrm{Lap}}
+\newcommand{\lead}[1]{\textbf{\structure{#1}}}
+% shrink a table to the slide width only if it is too wide
+\newcommand{\fittable}[1]{\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{\input{#1}}}
+
+\title[EE6180]{DP-BPE: Differentially Private Byte-Pair Encoding}
+\subtitle{Per-Merge Noise Is Not Private; Record Support Is the Real Control\\ Final Presentation}
+\author[Arsh Mathur \& Sharan Keshav]{Arsh Mathur (\texttt{EP24B024}) \and Sharan Keshav S (\texttt{EP24B038})}
+\institute[]{EE6180 : Data Privacy \\ Indian Institute of Technology Madras}
+\date[]{}
+
+\begin{document}
+
+\begin{frame}
+\titlepage
+\end{frame}
+
+\begin{frame}{Outline}
+\tableofcontents
+\end{frame}
+
+% ===========================================================================
+\section{The Question}
+
+\begin{frame}{The Question We Set Out to Answer}
+A BPE tokenizer is trained on private domain data, then published in plaintext.
+\begin{itemize}
+\item Tong et al.\ (2026): the tokenizer reveals which \emph{datasets} it was trained on.
+\item Our unit is smaller: \textbf{one record}. One molecule, one log line, one machine's logs.
+\end{itemize}
+\medskip
+What we proposed:
+\begin{enumerate}
+\item A DP-BPE that adds calibrated noise to the pair counts behind each merge, attacked at
+record level.
+\item A privacy bound from per-record sensitivity, the noise scale and the number of merges.
+\item A privacy-utility trade-off curve.
+\end{enumerate}
+\end{frame}
+
+\begin{frame}{What We Found}
+\begin{enumerate}
+\item \lead{Single records leak.} Up to 97\% of members caught at 1\% false positives, with one
+tokenizer and no shadow models. Leakage follows one quantity: how many records support the last
+merges.
+\smallskip
+\item \lead{The mechanism we proposed is not differentially private.} We prove it, and an audit
+refutes its claimed $\eps$ on two corpora.
+\smallskip
+\item \lead{A noisy stopping threshold repairs the proof,} but at $\eps\le 8$ it learns only a
+few hundred merges.
+\smallskip
+\item \lead{DP requires a support of at least 3 to 14 records.} Per-merge noise demands 680
+to 4,500. Much of the gap is the cost of hundreds of adaptive steps.
+\smallskip
+\item \lead{Batched rounds narrow the gap.} Same guarantee, proved and audited; on log lines
+about ten times as many merges.
+\end{enumerate}
+\end{frame}
+
+\begin{frame}{Setup}
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\begin{block}{Threat model and attack}
+\begin{itemize}
+\item Attacker holds the published merge list and a candidate record.
+\item Neighbouring datasets differ by one record.
+\item \textbf{Frequency Estimation}: the share of a token's count that comes from this
+candidate, weighted by the token's rarity; maximum over tokens.
+\item Needs only the target tokenizer.
+\end{itemize}
+\end{block}
+\end{column}
+\begin{column}{0.48\textwidth}
+\begin{block}{Data and metrics}
+\begin{itemize}
+\item SMILES molecules (ZINC-250k)
+\item BGL supercomputer logs: one \emph{line} per record
+\item BGL: one \emph{machine} (8 lines) per record
+\item Privacy: members caught at 1\% false-positive rate
+\item Utility: bytes per token on held-out data
+\end{itemize}
+\end{block}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ===========================================================================
+\section{Record-Level Leakage}
+
+\begin{frame}{Plain BPE Leaks Single Records}
+\centering
+\includegraphics[width=0.74\linewidth]{figures/vcurve.pdf}
+\begin{itemize}
+\item BPE merges pairs in decreasing order of count, so a larger $V$ means the last merges are
+supported by fewer records.
+\item SMILES: the last-merge count is 4 at $V=4{,}096$, then 2, then 1. When it is 1, one
+record decides whether a token exists.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{One Quantity: Record Support}
+\centering
+\includegraphics[width=0.68\linewidth]{figures/support.pdf}
+\begin{itemize}
+\item Every plain-BPE run we have, by the count of its last merges. Molecules and log lines
+fall on one curve: count 1 $\to$ most members caught; beyond about 10 $\to$ chance.
+\item Machines on raw counts sit above it: one machine supplies up to 16 of the count. Clipped
+to one per record, they return to the curve.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{A Prediction: A Larger Corpus Closes the Leak}
+\centering
+\includegraphics[width=0.98\linewidth]{figures/nsweep.pdf}
+
+\smallskip
+\raggedright
+Same vocabulary, more records: support grows in proportion and the leak closes. SMILES at
+$V=8{,}192$: 83\% caught with 2,500 molecules, 2.0\% with 80,000. This is why Tong et al.\ needed
+whole datasets as the unit: at web scale every merge has enormous support.
+\end{frame}
+
+% ===========================================================================
+\section{Why Per-Merge Noise Is Not Private}
+
+\begin{frame}{The Mechanism We Proposed}
+Clip each record's contribution to a pair count at $C$. Then at every merge step $t$:
+\[
+\text{merge}\quad \arg\max_{p\,\in\,Q_t(D)}\ \bigl(c_t(p;D)+\Lap(b)\bigr),
+\qquad Q_t(D)=\text{pairs present in the data.}
+\]
+The textbook accounting:
+\begin{itemize}
+\item One record changes any clipped count by at most $C$.
+\item Report-noisy-max with $\Lap(b)$ noise is $(C/b)$-DP per step.
+\item Compose over $T$ merges (basic or advanced composition).
+\end{itemize}
+\medskip
+At $V=32{,}768$ and $b=500$ this accounting reports $\eps = 2.03$.
+\end{frame}
+
+\begin{frame}{More Noise: No Privacy Gained, Utility Lost}
+\centering
+\includegraphics[width=0.98\linewidth]{figures/laplace.pdf}
+
+\medskip
+\raggedright
+$V=8{,}192$. On log lines, raising the noise scale from $0.25$ to $25$ takes members caught from
+1.3\% to 16\%, and costs a third of the compression.
+\end{frame}
+
+\begin{frame}{Why: The Candidate List Is Private Data}
+\begin{block}{Proposition}
+Let $x$ contain a byte pair $p^\ast$ that no other record has, and $D' = D\cup\{x\}$. Then
+\[
+\Pr\bigl[p^\ast \text{ merged first}\mid D'\bigr]=\pi>0,
+\qquad
+\Pr\bigl[p^\ast \text{ merged first}\mid D\bigr]=0 ,
+\]
+so the mechanism is not $(\eps,\delta)$-DP for any finite $\eps$ when $\delta<\pi$.
+\end{block}
+\begin{itemize}
+\item Report-noisy-max assumes a \emph{fixed} list of candidates. Here the list is computed from
+the data.
+\item The accountant pays for the noisy choice, and nothing for revealing which pairs exist.
+\item As $b\to\infty$ the choice becomes uniform over all pairs, most of them rare:
+record-unique tokens keep being created while the claimed $\eps\to 0$.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Checking a Privacy Claim With an Attack}
+An accountant gives an \textbf{upper} bound on $\eps$. An attack gives a \textbf{lower} bound.
+
+If lower $>$ upper, the accounting is \textbf{wrong}, not just loose.
+\bigskip
+
+\lead{One-run audit} (Steinke, Nasr, Jagielski, NeurIPS 2023)
+\begin{itemize}
+\item Each candidate becomes a member by an independent fair coin.
+\item Train once. The auditor guesses ``member'' for its $r$ most confident candidates.
+\item Under $(\eps,\delta)$-DP the number of correct guesses is dominated by
+$\mathrm{Binomial}\bigl(r,\ \tfrac{e^\eps}{e^\eps+1}\bigr)$, up to a $\delta$ term.
+\item We report the largest $\eps$ rejected at 95\% confidence.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{The Claimed $\eps$ Is Refuted}
+\centering
+\includegraphics[width=0.68\linewidth]{figures/audit.pdf}
+\begin{itemize}
+\item $b=500$: claimed $\eps=2.03$, audited $\eps\ge 4.3$ on both corpora and every seed.
+\item $b=2{,}000$: the claim falls to $0.48$; the audited bound does not move.
+\item In one SMILES run, 998 of the 1,000 most confident guesses are correct. Under
+$\eps=2.03$ we would expect at most 884.
+\end{itemize}
+\end{frame}
+
+% ===========================================================================
+\section{A Mechanism With a Proof}
+
+\begin{frame}{The Repair: A Noisy Stopping Threshold}
+Add one more candidate, \textbf{STOP}, with score $\tau+\Lap(b)$. If it wins, training ends.
+\begin{block}{Theorem}
+Each step is $(\eps_0,\delta_0)$-DP, with $L$ the public bound on record length:
+\[
+\eps_0=\frac{C}{b},\qquad
+\delta_0=e^{\eps_0}\,(L-1)\,q(\tau-C),\qquad
+q(s)=\tfrac12 e^{-s/b}\Bigl(1+\frac{s}{2b}\Bigr).
+\]
+\end{block}
+\lead{Proof idea}
+\begin{enumerate}
+\item On the pairs both datasets share, scores move one way by at most $C$: standard
+report-noisy-max.
+\item The added record brings at most $L-1$ new pairs, each with count $\le C$. A new pair can
+only win by beating STOP, which has probability $\le q(\tau-C)$.
+\item Adaptive composition, charged for the \emph{maximum} number of merges.
+\end{enumerate}
+\end{frame}
+
+\begin{frame}{Valid, and Nearly Empty}
+\centering
+\begin{tabular}{llrrrr}
+\toprule
+ & & & & \multicolumn{2}{c}{\textbf{Bytes per token}} \\ \cmidrule(lr){5-6}
+\textbf{Record} & $\boldsymbol{\eps}$ & $\boldsymbol{\tau}$ & \textbf{Merges} & \textbf{DP} & \textbf{Plain, same $V$} \\
+\midrule
+Log line & 1 & 4,545 & 55 & 1.63 & 1.68 \\
+Log line & 8 & 677 & 247 & 2.55 & 2.60 \\
+Machine & 1 & 4,876 & 0 & 1.00 & 1.00 \\
+Machine & 8 & 726 & 359 & 3.29 & 3.63 \\
+\bottomrule
+\end{tabular}
+
+\medskip
+\raggedright
+BGL, $\delta=10^{-6}$, $V_{\max}=1{,}024$. Attack at chance in every run; the audit never refutes the claim. Plain BPE at
+$V=4{,}096$ gives 8.1 bytes per token on log lines and is also at chance.
+\begin{itemize}
+\item Composition forces $b\approx\sqrt{2T\ln(1/\delta)}\,C/\eps$; keeping record-unique pairs
+out forces $\tau\approx b\ln(LT/\delta)$.
+\item On log lines $\tau$ is 677 to 4,545 with 10,000 training lines: a pair must be in
+$\ge 7\%$ of records to be merged.
+\end{itemize}
+\end{frame}
+
+% ===========================================================================
+\section{What DP Requires, and Batched Rounds}
+
+\begin{frame}{A Floor No Mechanism Can Beat}
+\begin{block}{Theorem (support floor)}
+Let $M$ be $(\eps,\delta)$-DP and only emit multi-byte tokens that occur in its training data.
+If a string $s$ occurs in exactly $k$ records of $D$, then
+\[
+\Pr\bigl[s \text{ is a token of } M(D)\bigr]\;\le\;\delta\,\frac{e^{k\eps}-1}{e^{\eps}-1}.
+\]
+\end{block}
+\lead{Proof.} Remove the $k$ records one at a time (group privacy). On the last dataset $s$
+does not occur, so it is output with probability 0.
+\medskip
+
+\centering
+{\footnotesize\fittable{tables/floor.tex}}
+
+\smallskip
+\raggedright
+Support needed at $\delta=10^{-6}$ (log lines): per-merge noise is over 200$\times$ the floor.
+\end{frame}
+
+\begin{frame}{Batched Rounds: Ask Fewer Questions}
+In each of $R$ rounds (we use $R=6$):
+\begin{enumerate}
+\item Segment every record with the merges released so far.
+\item Each record nominates its distinct adjacent pairs, at most $k_0$ of them.
+\item Add $N(0,\sigma^2)$ to each pair's count; release every pair above $\tau$.
+\end{enumerate}
+\begin{block}{Theorem}
+For every $\delta_1\in(0,1)$ the mechanism is $(\eps,\delta)$-DP with
+\[
+\eps=\rho+2\sqrt{\rho\ln(1/\delta_1)},\quad \rho=\frac{R\,k_0}{2\sigma^2},\quad
+\delta=\delta_1+e^{\eps}R\,k_0\,\bar\Phi\!\Bigl(\frac{\tau-1}{\sigma}\Bigr).
+\]
+\end{block}
+\begin{itemize}
+\item $R$ replaces $T$ in the composition: 6, not hundreds.
+\item One record moves $\le k_0$ counts by 1: sensitivity $\sqrt{k_0}$ (Gaussian, zCDP).
+\item Pairs only the added record has: count 1, almost never above $\tau$.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Batched Rounds: Results}
+\centering
+\includegraphics[width=\linewidth]{figures/batched.pdf}
+\begin{itemize}
+\item Log lines, $\eps=8$: 2,726 merges and 4.8 bytes per token; per-merge: 238 and 2.5.
+\item Machines, $\eps\le 2$: per-merge learns nothing; batched reaches 2.0 to 3.6.
+\item Attack at chance in all 36 runs; audit bound never above 0.2. Plain BPE at the same $V$
+still compresses better: batching buys a proof, not a better curve.
+\end{itemize}
+\end{frame}
+
+% ===========================================================================
+\section{Vocabulary Size and Clipping}
+
+\begin{frame}{Vocabulary Size Is the Baseline to Beat}
+\centering
+\includegraphics[width=0.98\linewidth]{figures/plane.pdf}
+
+\smallskip
+\raggedright
+Matched control on SMILES: Laplace with a threshold gives 0.97\% caught. Plain BPE stopped at the
+same vocabulary (1,802) gives 1.34\%. The threshold's privacy \emph{is} the small vocabulary.
+\end{frame}
+
+\begin{frame}{The Exception: Records That Repeat Their Own Secret}
+\centering
+\includegraphics[width=0.60\linewidth]{figures/canary.pdf}
+
+\raggedright
+\lead{Proposition.} With clip $C$, if every merge has clipped count $\ge f$, every token occurs
+in $\ge\lceil f/C\rceil$ records.
+\begin{itemize}
+\item A planted secret repeated $r$ times in one machine record: plain BPE learns it once $r$
+passes the last-merge count.
+\item $C=1$, same vocabulary, same compression: none learned, even at $r=256$.
+\item Machine-level attack at $V=16{,}384$: 46\% caught $\to$ 1.4\%. Not DP: AUC stays 0.84.
+\end{itemize}
+\end{frame}
+
+% ===========================================================================
+\section{Conclusion}
+
+\begin{frame}{What We Got Wrong Along the Way, and What Is Still Open}
+\lead{Conclusions we retracted, or nearly made}
+\begin{itemize}
+\item ``No record-level leakage'' (Vocabulary Overlap at chance). Wrong attack: Frequency
+Estimation works.
+\item ``Thresholding defends'' (97\% $\to$ 1\%). The matched control showed it was only the
+vocabulary size.
+\item ``Clipping never helps.'' It does when records repeat their own strings.
+\item Our first threshold had no noise. Its stop step is not covered by the proof.
+\end{itemize}
+\medskip
+\lead{Limitations}
+\begin{itemize}
+\item Pools of 20,000 records (4,000 machines); the corpus-size sweep is one seed.
+\item One attack; the audit can refute a claim but cannot prove one.
+\item Batched settings chosen on a separate draw; still 35--50 times above the floor (lines).
+\item Not compared against a one-shot DP histogram vocabulary (Hoory et al., 2021).
+\item Utility is bytes per token only.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Conclusion}
+\begin{tabular}{p{0.34\textwidth}p{0.58\textwidth}}
+\toprule
+\textbf{Proposed} & \textbf{Delivered} \\
+\midrule
+DP-BPE by noising pair counts & Not DP as designed (proof and audit). Two repaired versions
+proved DP: per-merge and batched. \\[3pt]
+Privacy bound from sensitivity, noise and merges & Sensitivity lemma, two $(\eps,\delta)$
+theorems, a support floor, and an audit as the complementary lower bound. \\[3pt]
+Privacy-utility curve & Measured on three record types. Leakage follows record support. \\
+\bottomrule
+\end{tabular}
+\medskip
+
+\lead{Practical guidance}
+\begin{itemize}
+\item Pick $V$ so the last merges are supported by many records.
+\item Clip each record's contribution to one: it stops memorised strings.
+\item If a formal guarantee is needed, batch the merges.
+\item Do not report an $\eps$ for an iterative mechanism without auditing it.
+\end{itemize}
+\end{frame}
+
+% ===========================================================================
+\appendix
+
+\begin{frame}{Backup: Audit Numbers}
+\centering\footnotesize
+\fittable{tables/audit.tex}
+\end{frame}
+
+\begin{frame}{Backup: The Proved Mechanism at Every $\eps$}
+\centering\scriptsize
+\fittable{tables/dp.tex}
+\end{frame}
+
+\begin{frame}{Backup: Batched Mechanism, All Numbers}
+\centering\scriptsize
+\fittable{tables/batched.tex}
+\end{frame}
+
+\begin{frame}{Backup: Clipping at Machine Level}
+\centering\footnotesize
+\fittable{tables/clip.tex}
+\end{frame}
+
+\begin{frame}{Backup: Plain BPE Across Vocabulary Sizes}
+\centering\footnotesize
+\fittable{tables/vcurve.tex}
+\end{frame}
+
+\end{document}

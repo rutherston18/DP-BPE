@@ -1,0 +1,20 @@
+\begin{tabular}{lrrrrrc}
+\toprule
+Corpus (record) & $V$ & Last-merge count & TPR@1\% (\%) & AUC & Bytes/token & Seeds \\
+\midrule
+SMILES (molecule) & 4,096 & 4 & 3.8 $\pm$ 1.0 & 0.615 $\pm$ 0.003 & 6.56 $\pm$ 0.03 & 5 \\
+SMILES (molecule) & 8,192 & 2 & 16.4 $\pm$ 0.6 & 0.710 $\pm$ 0.005 & 7.35 $\pm$ 0.04 & 5 \\
+SMILES (molecule) & 16,384 & 1 & 35.2 $\pm$ 0.5 & 0.812 $\pm$ 0.003 & 7.99 $\pm$ 0.03 & 5 \\
+SMILES (molecule) & 32,768 & 1 & 96.8 $\pm$ 0.2 & 0.994 $\pm$ 0.000 & 8.33 $\pm$ 0.03 & 5 \\
+\midrule
+BGL (log line) & 4,096 & 16 & 1.1 $\pm$ 0.2 & 0.531 $\pm$ 0.002 & 8.02 $\pm$ 0.07 & 5 \\
+BGL (log line) & 8,192 & 5 & 1.5 $\pm$ 0.1 & 0.629 $\pm$ 0.003 & 9.53 $\pm$ 0.08 & 5 \\
+BGL (log line) & 16,384 & 2 & 7.1 $\pm$ 6.6 & 0.719 $\pm$ 0.006 & 10.82 $\pm$ 0.09 & 5 \\
+BGL (log line) & 32,768 & 1 & 51.7 $\pm$ 0.8 & 0.855 $\pm$ 0.002 & 11.77 $\pm$ 0.10 & 5 \\
+\midrule
+BGL (machine) & 4,096 & 24 & 2.2 $\pm$ 1.7 & 0.649 $\pm$ 0.010 & 8.91 $\pm$ 0.08 & 5 \\
+BGL (machine) & 8,192 & 8 & 35.3 $\pm$ 2.2 & 0.724 $\pm$ 0.021 & 10.64 $\pm$ 0.14 & 5 \\
+BGL (machine) & 16,384 & 3 & 46.2 $\pm$ 10.0 & 0.971 $\pm$ 0.004 & 11.63 $\pm$ 0.13 & 5 \\
+BGL (machine) & 32,768 & 2 & 96.9 & 0.999 & 12.40 & 1 \\
+\bottomrule
+\end{tabular}

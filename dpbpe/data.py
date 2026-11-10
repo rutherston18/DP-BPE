@@ -84,17 +84,35 @@ def _bgl_message(line, max_line_bytes):
     return msg.encode("utf-8")[:max_line_bytes].decode("utf-8", "ignore")
 
 
-def load_bgl(n, seed=0, unit="line", lines_per_node=8, max_line_bytes=512, path=None):
+def _node_id_once(rec):
+    """Keep a node record's machine ID at its first occurrence only. Every BGL
+    line names its node twice, so an 8-line record repeats a string unique to
+    that record 16 times; this removes the repetition but not the ID."""
+    nid = rec.split(None, 3)[2]
+    i = rec.find(nid) + len(nid)
+    return rec[:i] + rec[i:].replace(nid, "")
+
+
+def load_bgl(n, seed=0, unit="line", lines_per_node=8, max_line_bytes=512, path=None,
+             node_id="keep"):
     """Real BGL supercomputer logs from Loghub (Zenodo 8196385, CC-BY-4.0).
 
     unit="line": one log line = one record (directly comparable to SMILES).
     unit="node": one machine = one record, built from `lines_per_node` of that
                  node's lines drawn uniformly at random, kept in time order.
                  Only nodes with at least that many lines are eligible.
+    node_id="once" (node unit only) is an ablation: see `_node_id_once`.
 
     Streams the 743 MB file twice instead of loading it, and caches the drawn
     sample, because a full in-memory node grouping costs ~1.5 GB.
     """
+    recs = _load_bgl_raw(n, seed, unit, lines_per_node, max_line_bytes, path)
+    if node_id == "once" and unit == "node":
+        recs = [_node_id_once(r) for r in recs]
+    return recs
+
+
+def _load_bgl_raw(n, seed, unit, lines_per_node, max_line_bytes, path):
     # Always draw the same fixed-size pool and slice it, so runs that ask for
     # different n (e.g. the expansion run's extra public slice) see the same
     # records in the same order.
@@ -140,6 +158,33 @@ def load_bgl(n, seed=0, unit="line", lines_per_node=8, max_line_bytes=512, path=
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text("\x1e".join(recs))
     return recs[:n]
+
+
+CANARY_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
+
+
+def plant_canaries(recs, r_values, per_r, length=8, seed=0):
+    """Planted-secret test (Carlini et al.'s "Secret Sharer" style).
+
+    Picks `per_r` records for each r in `r_values` and appends a fresh random
+    secret of `length` characters to r randomly chosen lines of that record
+    (with replacement), so one record repeats a string nobody else has. Which
+    of these records end up as members is decided by the usual member split.
+    Returns the new record list and one dict per canary.
+    """
+    rng = random.Random(f"canary-{seed}")
+    out = list(recs)
+    canaries = []
+    chosen = rng.sample(range(len(recs)), per_r * len(r_values))
+    for j, i in enumerate(chosen):
+        r = r_values[j // per_r]
+        s = "".join(rng.choice(CANARY_ALPHABET) for _ in range(length))
+        lines = out[i].split("\n")
+        for _ in range(r):
+            lines[rng.randrange(len(lines))] += " " + s
+        out[i] = "\n".join(lines)
+        canaries.append({"record": i, "secret": s, "r": r})
+    return out, canaries
 
 
 def max_record_bytes(name, **kw):

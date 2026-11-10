@@ -1,0 +1,15 @@
+\begin{tabular}{rlrrrc}
+\toprule
+$V$ & Training & TPR@1\% (\%) & AUC & Bytes/token & Seeds \\
+\midrule
+4,096 & plain BPE & 2.2 $\pm$ 1.7 & 0.649 $\pm$ 0.010 & 8.91 $\pm$ 0.08 & 5 \\
+4,096 & clipped, $C=1$ & 1.0 $\pm$ 0.2 & 0.548 $\pm$ 0.010 & 8.49 $\pm$ 0.10 & 5 \\
+4,096 & clipped, $C=4$ & 1.4 & 0.589 & 8.79 & 1 \\
+4,096 & plain, machine ID kept once & 1.4 & 0.552 & 10.66 & 1 \\
+\midrule
+16,384 & plain BPE & 46.2 $\pm$ 10.0 & 0.971 $\pm$ 0.004 & 11.63 $\pm$ 0.13 & 5 \\
+16,384 & clipped, $C=1$ & 1.4 $\pm$ 0.5 & 0.836 $\pm$ 0.005 & 11.59 $\pm$ 0.18 & 5 \\
+16,384 & clipped, $C=4$ & 54.6 & 0.926 & 11.98 & 1 \\
+16,384 & plain, machine ID kept once & 11.9 & 0.834 & 14.18 & 1 \\
+\bottomrule
+\end{tabular}

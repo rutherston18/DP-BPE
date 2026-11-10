@@ -36,6 +36,11 @@ def make_selector(cfg):
 def _train_one(job):
     cfg, records, member_ids, seed = job
     subset = [records[i] for i in member_ids]
+    if cfg["mechanism"] == "batched":
+        from dpbpe.batched import BatchedDPTrainer
+        tok = BatchedDPTrainer(vocab_size=cfg["vocab_size"], rounds=cfg["rounds"], k0=cfg["k0"],
+                               sigma=cfg["sigma"], tau=cfg["tau"], seed=seed).train(subset)
+        return tok.vocab, tok.merges, tok.meta, tok.merge_stats
     tok = BPETrainer(vocab_size=cfg["vocab_size"], selector=make_selector(cfg),
                      clip_C=cfg["clip_C"], seed=seed).train(subset)
     return tok.vocab, tok.merges, tok.meta, tok.merge_stats
@@ -62,7 +67,7 @@ def main():
                         "frequency, the correct undefended baseline). Any C>0 is "
                         "already a defense.")
     p.add_argument("--mechanism", default="vanilla",
-                   choices=["vanilla", "laplace", "laplace_threshold"])
+                   choices=["vanilla", "laplace", "laplace_threshold", "batched"])
     p.add_argument("--noise-b", type=float, default=1.0)
     p.add_argument("--tau", type=float, default=0.0)
     p.add_argument("--seed", type=int, default=0)
@@ -82,28 +87,55 @@ def main():
                    help="BGL only: one log line, or one machine's lines, per record.")
     p.add_argument("--lines-per-node", type=int, default=8)
     p.add_argument("--max-line-bytes", type=int, default=512)
+    p.add_argument("--node-id", default="keep", choices=["keep", "once"],
+                   help="BGL node unit: 'once' keeps each machine ID at its first "
+                        "occurrence only (ablation of within-record repetition).")
+    p.add_argument("--save-tokenizer", action="store_true",
+                   help="Also write the target tokenizer to results/tokenizers/<tag>.json.")
+    p.add_argument("--canary-r", default="",
+                   help="Comma-separated repeat counts, e.g. 1,4,16. Plants a fresh random "
+                        "secret, repeated r times, into --canaries-per-r candidate records each.")
+    p.add_argument("--canaries-per-r", type=int, default=40)
+    p.add_argument("--canary-len", type=int, default=8)
     p.add_argument("--noisy-threshold", action="store_true",
                    help="laplace_threshold: compare against tau + Lap(b), not tau.")
     p.add_argument("--target-eps", type=float, default=None,
                    help="laplace_threshold: derive b and tau so that the MAX number of "
                         "requested merges is (target-eps, target-delta)-DP.")
     p.add_argument("--target-delta", type=float, default=1e-6)
+    p.add_argument("--rounds", type=int, default=8,
+                   help="batched: number of rounds R (public).")
+    p.add_argument("--k0", type=int, default=32,
+                   help="batched: most pairs one record may nominate per round.")
+    p.add_argument("--sigma", type=float, default=0.0,
+                   help="batched: Gaussian noise scale (derived when --target-eps is given).")
+    p.add_argument("--split", choices=["half", "bernoulli"], default="half",
+                   help="How candidates become members. 'half': a random exact half "
+                        "(the original runs). 'bernoulli': each candidate is included "
+                        "by an independent fair coin, which is what the one-run audit "
+                        "of Steinke et al. 2023 requires.")
     a = p.parse_args()
 
     cfg = {"corpus": a.corpus, "n_records": a.n_records, "n_heldout": a.n_heldout,
            "vocab_size": a.vocab_size, "n_shadows": a.n_shadows, "clip_C": a.clip_C,
            "mechanism": a.mechanism, "noise_b": a.noise_b, "tau": a.tau, "seed": a.seed,
            "group_size": a.group_size, "noisy_threshold": a.noisy_threshold,
-           "target_eps": a.target_eps, "target_delta": a.target_delta}
+           "target_eps": a.target_eps, "target_delta": a.target_delta, "split": a.split}
     if a.corpus == "bgl":
         cfg.update(record_unit=a.record_unit, lines_per_node=a.lines_per_node,
-                   max_line_bytes=a.max_line_bytes)
+                   max_line_bytes=a.max_line_bytes, node_id=a.node_id)
+
+    canary_r = [int(x) for x in a.canary_r.split(",") if x]
+    if canary_r:
+        cfg.update(canary_r=canary_r, canaries_per_r=a.canaries_per_r, canary_len=a.canary_len)
 
     # Public bound on distinct byte pairs one record can introduce: its length - 1.
     k_max = None
     if a.corpus == "bgl":
         k_max = data.max_record_bytes("bgl", unit=a.record_unit, lines_per_node=a.lines_per_node,
                                       max_line_bytes=a.max_line_bytes) - 1
+        if canary_r:  # planted copies lengthen a record by at most this much
+            k_max += max(canary_r) * (a.canary_len + 1)
     T_max = a.vocab_size - 256
     if a.mechanism == "laplace_threshold" and a.target_eps is not None:
         if k_max is None:
@@ -114,6 +146,14 @@ def main():
         cfg.update(noise_b=a.noise_b, tau=a.tau, delta_prime=prm["delta_prime"])
         print(f"derived b={a.noise_b:.2f} tau={a.tau:.1f} for eps={a.target_eps} "
               f"delta={a.target_delta} over T_max={T_max} ({prm['composition']})", flush=True)
+    if a.mechanism == "batched":
+        if a.target_eps is not None:
+            prm = accountant.batched_params_for_target(a.target_eps, a.target_delta, a.rounds, a.k0)
+            a.sigma, a.tau = prm["sigma"], prm["tau"]
+            cfg["delta_zcdp"] = prm["delta_zcdp"]
+            print(f"derived sigma={a.sigma:.2f} tau={a.tau:.1f} for eps={a.target_eps} "
+                  f"delta={a.target_delta} over R={a.rounds} rounds, k0={a.k0}", flush=True)
+        cfg.update(rounds=a.rounds, k0=a.k0, sigma=a.sigma, tau=a.tau, clip_C=1)
     tag = a.tag or (f"{a.corpus}-{a.mechanism}-N{a.n_records}-V{a.vocab_size}"
                     f"-S{a.n_shadows}-G{a.group_size}-C{a.clip_C}-seed{a.seed}")
     print(f"=== {tag} ===", flush=True)
@@ -123,10 +163,14 @@ def main():
         kw = {"repeats": a.log_repeats, "unique_id_rate": a.log_unique_rate}
     if a.corpus == "bgl":
         kw = {"unit": a.record_unit, "lines_per_node": a.lines_per_node,
-              "max_line_bytes": a.max_line_bytes}
+              "max_line_bytes": a.max_line_bytes, "node_id": a.node_id}
     allrecs = data.get_corpus(a.corpus, a.n_records + a.n_heldout, seed=a.seed, **kw)
     records = allrecs[: a.n_records]
     heldout = allrecs[a.n_records:]
+    canaries = None
+    if canary_r:
+        records, canaries = data.plant_canaries(records, canary_r, a.canaries_per_r,
+                                                a.canary_len, seed=a.seed)
     R = len(records)
     print(f"corpus: {R} candidate records, {len(heldout)} held-out "
           f"(mean {np.mean([len(r) for r in records]):.1f} bytes/record)", flush=True)
@@ -140,7 +184,14 @@ def main():
     print(f"candidate units: {n_groups} groups of {G} record(s)", flush=True)
 
     rng = np.random.default_rng(a.seed)
-    target_gids = np.sort(rng.permutation(n_groups)[: n_groups // 2])
+    if a.split == "bernoulli":
+        # The coins get their own stream: the trainer is seeded with
+        # seed * 100003, which for seed 0 would be the very stream used here,
+        # and the audit needs membership to be independent of the mechanism's noise.
+        coins = np.random.default_rng([a.seed, 20231])
+        target_gids = np.flatnonzero(coins.random(n_groups) < 0.5)
+    else:
+        target_gids = np.sort(rng.permutation(n_groups)[: n_groups // 2])
     shadow_gids = [np.sort(rng.permutation(n_groups)[: n_groups // 2]) for _ in range(a.n_shadows)]
 
     def to_records(gids):
@@ -162,7 +213,7 @@ def main():
           f"(target vocab {len(target.vocab)}, stop={target.meta.get('stopped_early')})", flush=True)
 
     t0 = time.time()
-    res_vo = res_hr = res_c = res_fe = None
+    res_vo = res_hr = res_c = res_fe = scores_fe = None
     diag = fe_info = None
 
     if need_shadows:
@@ -206,6 +257,13 @@ def main():
         acct["which"] = "strict"
         acct["eps0"] = C / a.noise_b
         audit_delta = acct["strict"]["delta"]
+    elif a.mechanism == "batched":
+        if a.sigma > 0:
+            claim = accountant.batched_claim(a.rounds, a.k0, a.sigma, a.tau,
+                                             cfg.get("delta_zcdp", a.target_delta / 2))
+            acct = {"batched": claim, "best": claim["eps"], "which": "zcdp",
+                    "eps0": claim["rho_round"]}
+            audit_delta = claim["delta"]
     elif a.mechanism != "vanilla":
         eps0 = max(cfg["clip_C"], 1) / a.noise_b
         acct = accountant.total_epsilon(T, eps0)
@@ -217,9 +275,20 @@ def main():
             "attack": "frequency_estimation", "delta_used": audit_delta,
             "eps_lower_bound_95ci": accountant.empirical_epsilon_lower_bound(
                 res_fe["tpr_at_1pct_fpr"], 0.01,
-                res_fe.get("n_members") or n_groups // 2,
-                res_fe.get("n_non_members") or n_groups // 2, delta=audit_delta),
+                res_fe.get("n_members") or len(target_gids),
+                res_fe.get("n_non_members") or n_groups - len(target_gids), delta=audit_delta),
         }
+        is_member = np.zeros(n_groups, dtype=bool)
+        is_member[target_gids] = True
+        audit["one_run"] = accountant.one_run_audit(scores_fe, is_member, delta=audit_delta)
+        audit["one_run"]["valid"] = a.split == "bernoulli"
+
+    res_canary = None
+    if canaries:
+        from dpbpe.attacks import canary
+        member_mask = np.zeros(R, dtype=bool)
+        member_mask[target_members] = True
+        res_canary = canary.evaluate(target, canaries, member_mask, delta=audit_delta)
 
     tail = [m["clipped_count"] for m in (target.merge_stats or [])][-20:]
     out = {"tag": tag, "config": cfg, "target_meta": target.meta,
@@ -229,13 +298,16 @@ def main():
            "attack_vocab_overlap_hitrate": res_hr, "distinctive_token_stats": diag,
            "attack_vocab_overlap_causal": res_c,
            "attack_frequency_estimation": res_fe, "freq_est_info": fe_info,
-           "utility": util, "accountant": acct, "audit": audit,
+           "utility": util, "accountant": acct, "audit": audit, "canaries": res_canary,
            "merge_frontier_median": float(np.median(tail)) if tail else None}
 
     (ROOT / "results").mkdir(exist_ok=True)
     path = ROOT / "results" / f"{tag}.json"
     with open(path, "w") as f:
         json.dump(out, f, indent=2)
+    if a.save_tokenizer:
+        (ROOT / "results" / "tokenizers").mkdir(exist_ok=True)
+        target.save(ROOT / "results" / "tokenizers" / f"{tag}.json")
 
     print("\n--- RESULT ---")
     for lab, r in [("jaccard ", res_vo), ("hitrate ", res_hr),
@@ -252,6 +324,12 @@ def main():
     print(f"merge frontier tail : {tail[-8:]}  (clipped counts of last merges)")
     if audit:
         print(f"audited eps >=      : {audit['eps_lower_bound_95ci']:.3f}  (95% CI, from Freq-Est)")
+    if res_canary:
+        print(f"canaries           : flag if <= {res_canary['max_tokens']} tokens; non-members "
+              f"median {res_canary['non_member_median_tokens']} tokens, FPR {res_canary['fpr']:.3f}")
+        for r, v in res_canary["per_r"].items():
+            print(f"  r={r:>4s}: TPR {v['tpr']:.2f}  median tokens {v['member_median_tokens']}  "
+                  f"one token {v['member_single_token']:.2f}  eps >= {v['eps_lower_bound_95ci']:.2f}")
     if acct and "strict" in acct:
         for k in ("strict", "realised"):
             c = acct[k]

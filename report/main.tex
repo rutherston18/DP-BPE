@@ -1,0 +1,976 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\captionsetup{font=small,labelfont=bf}
+\setlist{itemsep=2pt,topsep=4pt}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}{Lemma}
+\theoremstyle{remark}
+\newtheorem{remark}{Remark}
+
+\newcommand{\eps}{\varepsilon}
+\newcommand{\Lap}{\mathrm{Lap}}
+\newcommand{\stopsym}{\textsc{stop}}
+\newcommand{\tpr}{TPR@1\%FPR}
+
+\title{\textbf{Differentially Private BPE, Audited:\\
+Per-Merge Noise Is Not Private,\\ and Record Support Is the Real Control}}
+\author{Arsh Mathur (EP24B024) \quad Sharan Keshav S (EP24B038)\\[2pt]
+{\small EE6180: Advanced Topics in AI (Data Privacy), IIT Madras}}
+\date{November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Byte-pair-encoding (BPE) tokenizers are trained on private, domain-specific corpora and then
+published. Tong et al.\ showed that a tokenizer leaks which \emph{datasets} it was trained on.
+We study the stronger question our proposal set out: can an adversary tell whether a
+\emph{single record} was in the training data, and can differential privacy (DP) stop it?
+We report five findings.
+(i)~Record-level membership inference works: on molecules and on real system logs, one
+tokenizer and no shadow models suffice to catch up to 97\% of members at a 1\% false-positive
+rate. Leakage is governed by one quantity, the number of records that support the last merges,
+and falls to within a factor of two of chance once that support exceeds about ten, across
+corpora and corpus sizes.
+(ii)~The construction we proposed, Laplace noise on every merge, is \emph{not} differentially
+private. We prove it, and a one-run audit confirms it: where the standard accountant claims
+$\eps = 2.0$, the audit certifies $\eps \geq 4.3$, and adding more noise does not reduce the leak
+while the claimed $\eps$ falls towards zero.
+(iii)~A noisy stopping threshold repairs the proof, but at $\eps \leq 8$ the repaired mechanism
+learns at most a few hundred merges.
+(iv)~We explain why with a lower bound: any DP trainer that only emits tokens present in its data
+can learn a token with probability one half only if at least $k_{\min}$ records support it,
+where $k_{\min}$ is of order $\ln(1/\delta)/\eps$ (3 to 14 in our settings), whereas per-merge
+noise demands a support of 680 to 4{,}500.
+(v)~Releasing merges in a few batched rounds, instead of one at a time, narrows that gap. With a
+proof, the same $(\eps,\delta)$ and no audit violation, on log lines it learns about ten times as
+many merges and nearly doubles compression (4.8 against 2.5 bytes per token at $\eps=8$).
+Plain BPE with an equally small vocabulary remains just as hard to attack, so vocabulary size
+relative to corpus size is the practical control; and clipping each record's contribution is
+what stops a record from writing its own repeated secret into the vocabulary.
+\end{abstract}
+
+% ---------------------------------------------------------------------------
+\section{Introduction}
+
+A tokenizer maps text to integer IDs. BPE~\cite{sennrich} learns that map from the corpus:
+starting from the 256 bytes, it repeatedly merges the most frequent adjacent pair into a new
+token. General-purpose vocabularies fragment specialised text badly, so teams train a fresh BPE
+vocabulary on their own data (molecular strings~\cite{smilespe}, application logs, clinical
+notes) and ship the token list and merge rules in plaintext. The vocabulary is a deterministic
+function of exact pair counts in the training data, so it can leak that data.
+
+Tong et al.~\cite{tong} made this concrete with membership inference attacks (MIAs) on
+tokenizers, at the granularity of a whole dataset (hundreds of documents). Our proposal asked
+for the finer unit that an organisation actually has to protect: \emph{one record}, such as one
+molecule, one log line or one machine's logs. It promised three things: (1) a DP-BPE construction
+that adds calibrated noise to the pair counts driving merge selection, attacked at record level;
+(2) privacy bounds in terms of a per-record sensitivity, the noise and the number of merges;
+(3) an empirical privacy--utility trade-off curve.
+
+\paragraph{What we found.}
+The construction in (1) fails, and the way it fails is the main result of this report.
+\begin{itemize}
+\item \textbf{The attack works at record level} (Section~\ref{sec:leak}). Frequency
+Estimation~\cite{tong} needs one tokenizer and no shadow models. Leakage rises with vocabulary
+size $V$ because the last merges are supported by only a handful of records.
+\item \textbf{Laplace noise on every merge is not DP} (Section~\ref{sec:broken}). The set of
+candidate pairs depends on the data, and the standard report-noisy-max argument assumes it does
+not. We prove this (Proposition~\ref{prop:notdp}) and confirm it with a statistically valid
+one-run audit~\cite{steinke}: the accountant's claimed $\eps$ is refuted on both corpora. More
+noise does not help: at moderate vocabulary sizes it makes the leak \emph{worse}.
+\item \textbf{A noisy stopping threshold repairs it, at a price} (Section~\ref{sec:fixed}). We
+prove the repaired mechanism is $(\eps,\delta)$-DP (Theorem~\ref{thm:noisy}). At $\eps\le 8$ it
+learns almost no vocabulary.
+\item \textbf{Record support is the organising quantity} (Sections~\ref{sec:leak}
+and~\ref{sec:support}). Empirically, the attack succeeds when the last merges are supported by
+one or two records and fails beyond about ten, and support grows with the corpus.
+Theoretically, DP itself forces a minimum support (Theorem~\ref{thm:floor}), far below what
+per-merge noise demands.
+\item \textbf{Batched rounds pay less for the same guarantee} (Section~\ref{sec:support}).
+Releasing many merges per round replaces thousands of adaptive steps by six. We prove the
+mechanism DP (Theorem~\ref{thm:batched}); on log lines it learns roughly ten times as many
+merges as the per-merge mechanism at the same $(\eps,\delta)$.
+\item \textbf{Vocabulary size is the baseline} (Section~\ref{sec:vsize}). Plain BPE swept over
+$V$ traces the privacy--utility curve. Thresholded mechanisms sit on it, per-merge noise sits
+above it, and only a public base vocabulary gets below it.
+\item \textbf{Clipping stops memorised secrets} (Section~\ref{sec:clip}). When a record repeats
+a string of its own, clipping each record's contribution to one provably keeps that string out
+of the vocabulary as long as the last merges are supported by at least two records
+(Proposition~\ref{prop:clip}); a planted-secret test confirms it.
+\end{itemize}
+Table~\ref{tab:promised} sets these against what the proposal promised.
+
+\begin{table}[tbp]
+\centering\small
+\begin{tabular}{p{0.34\linewidth}p{0.58\linewidth}}
+\toprule
+Proposal deliverable & Outcome \\
+\midrule
+DP-BPE by noising pair counts, attacked at record level &
+Built and attacked. Not DP as designed (Prop.~\ref{prop:notdp}). Two repaired versions are
+proved DP: per-merge (Thm.~\ref{thm:noisy}) and batched (Thm.~\ref{thm:batched}). \\
+Privacy bound from sensitivity, noise and number of merges &
+Per-record sensitivity lemma (Lemma~\ref{lem:one}); $(\eps,\delta)$ bounds for both mechanisms;
+a support floor no mechanism can beat (Thm.~\ref{thm:floor}); an audit as the complementary
+lower bound. \\
+Privacy--utility trade-off curve &
+Measured on three record types (Figs.~\ref{fig:plane},~\ref{fig:batched}). Leakage follows
+record support (Fig.~\ref{fig:support}); the curve to beat is plain BPE over $V$. \\
+\bottomrule
+\end{tabular}
+\caption{What the proposal promised and what this report delivers.}
+\label{tab:promised}
+\end{table}
+
+% ---------------------------------------------------------------------------
+\section{Setting}
+\label{sec:setting}
+
+\paragraph{Records, neighbours, release.}
+A record $x$ is a byte string of length at most $L$, where $L$ is public and enforced by
+truncation. A dataset $D$ is a multiset of records. Two datasets are neighbours if one is
+the other plus one record, $D' = D\cup\{x\}$. The release is the ordered list of merges
+$(p_1,\dots,p_T)$, which determines the vocabulary. A mechanism $M$ is
+$(\eps,\delta)$-DP if $\Pr[M(D)\in S]\le e^{\eps}\Pr[M(D')\in S]+\delta$ for all neighbours, in
+both directions, and all sets of outputs $S$~\cite{dworkroth}.
+
+\paragraph{Counts and clipping.}
+After merges $p_1,\dots,p_{t-1}$ each record has a fixed segmentation into tokens. Let $n_x(p)$
+be the number of times pair $p$ occurs adjacently in $x$. With a clip $C$, the count that drives
+merge $t$ is
+\[
+  c_t(p;D) \;=\; \sum_{x\in D}\min\{n_x(p),\,C\},
+\]
+and $Q_t(D)=\{p: c_t(p;D)>0\}$ is the set of pairs present in the data. With $C=1$ the count is
+the number of records that contain the pair. Plain BPE uses no clip ($C=\infty$).
+
+\paragraph{The mechanisms.}
+All mechanisms run the same loop for $t=1,\dots,T_{\max}$, where $T_{\max}=V_{\max}-256$ and
+$V_{\max}$ is the requested vocabulary size (for plain BPE the realised size $V$ equals
+$V_{\max}$). Fresh, independent noise $Z_p\sim\Lap(b)$ is drawn for every pair at every step.
+The mechanisms differ only in how the next merge is chosen:
+\begin{description}[leftmargin=1.2em,itemsep=1pt]
+\item[Plain.] Merge $\arg\max_{p\in Q_t} c_t(p)$.
+\item[Laplace (L).] Merge $\arg\max_{p\in Q_t}\,(c_t(p)+Z_p)$. This is the construction in our
+proposal.
+\item[Fixed threshold (F).] As L, but stop for good if $\max_{p}(c_t(p)+Z_p)<\tau$.
+\item[Noisy threshold (N).] As L, but stop for good if $\max_{p}(c_t(p)+Z_p)<\tau+Z_0$ with
+$Z_0\sim\Lap(b)$, also drawn afresh at every step. Equivalently, \stopsym{} is one more candidate with score $\tau$ and its own noise.
+\end{description}
+
+\paragraph{The naive accountant.}
+Adding a record changes each clipped count by at most $C$, and report-noisy-max over counts with
+$\Lap(b)$ noise is $(C/b)$-DP per step~\cite[Claim~3.9]{dworkroth}. Composing over $T$ merges
+by the better of basic and advanced composition~\cite{drv} gives the $\eps$ that an
+implementer would report for mechanism~L. We call this the \emph{claimed} $\eps$.
+
+\begin{lemma}[What one record can change]
+\label{lem:one}
+Fix the merges made so far and let $D'=D\cup\{x\}$. Then
+(a)~$0\le c_t(p;D')-c_t(p;D)\le C$ for every pair $p$;
+(b)~every pair in $Q_t(D')\setminus Q_t(D)$ occurs in $x$, there are at most $L-1$ of them, and
+each has count at most $C$.
+\end{lemma}
+\begin{proof}
+Given the merge list, a record's segmentation depends only on that record, so every record
+other than $x$ contributes identically to both datasets. The record $x$ adds $\min\{n_x(p),C\}\in[0,C]$
+to each count, and has at most $|x|-1\le L-1$ adjacent positions.
+\end{proof}
+Part~(a) is the per-merge sensitivity the proposal asked for. Part~(b) is what the naive
+accountant ignores, and it is the source of every $\delta$ in this report.
+
+\paragraph{Data.}
+\emph{SMILES}: molecules from ZINC-250k~\cite{zinc}, one molecule per record (about 40 bytes).
+\emph{BGL}: 4.75 million real log lines from the Blue Gene/L supercomputer, from
+Loghub~\cite{loghub}. We use two record units: one log line (mean 153 bytes, truncated at
+$L=512$), and one machine, built from 8 random lines of that machine (mean 1{,}330 bytes,
+$L=4104$).
+
+\paragraph{Attack and metrics.}
+We draw a pool of $N$ candidate records ($N=20{,}000$ for molecules and log lines, $4{,}000$ for
+machines), train the tokenizer on a random half (members), and let the attacker score every
+candidate. The attack is Frequency Estimation~\cite{tong}: for each token, the share of the
+token's total count in the candidate pool that comes from this one candidate, weighted by the
+token's rarity under a fitted Zipf law, maximised over tokens. It needs only the released
+tokenizer. Following Carlini et al.~\cite{lira} we report the true-positive rate at a 1\%
+false-positive rate (\tpr), alongside AUC. Utility is bytes per token on held-out records
+(higher is better); it is defined without reference to a downstream model. Headline
+configurations are run on five seeds and audits on three; each table states its own count. A seed changes the sampled records, the member split and
+the mechanism's noise.
+
+% ---------------------------------------------------------------------------
+\section{Plain BPE leaks single records}
+\label{sec:leak}
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.72\linewidth]{figures/vcurve.pdf}
+\caption{Record-level membership inference against plain BPE. Share of training records caught
+at a 1\% false-positive rate, against vocabulary size. Lines are means over seeds; bands span
+the minimum and maximum.}
+\label{fig:vcurve}
+\end{figure}
+
+Figure~\ref{fig:vcurve} and Table~\ref{tab:vcurve} (appendix) show the attack against plain BPE.
+At small vocabularies the attack is at chance. As $V$ grows it succeeds, and at the largest sizes
+it catches almost every member: 97\% of molecules at $V=32{,}768$, and 46\% of machines
+(35\% to 56\% across seeds) already at $V=16{,}384$.
+
+\paragraph{Why: the last merges are supported by few records.}
+BPE merges pairs in decreasing order of count, so the count of the last merge falls as $V$ grows.
+On SMILES it is 4 at $V=4{,}096$, 2 at $8{,}192$ and 1 from $16{,}384$ on. When the last merges
+have a count of one or two, a single record decides whether a token exists, and the attack reads
+that token off the vocabulary. The three record types order as this predicts. A log line leaks
+less than a molecule at the same $V$, because logs are repetitive and even late merges are
+shared by many lines. A machine leaks more, because a long record carries many strings found
+nowhere else. What matters is vocabulary size relative to how much the corpus repeats, not $V$
+alone.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.74\linewidth]{figures/support.pdf}
+\caption{Leakage against the count of the last merges, for every plain-BPE run in this report
+(vocabulary sweeps, matched controls, seeds and the corpus-size sweep). Molecules and log lines
+follow one curve. Machine records trained on raw counts sit above it, because one machine can
+supply many occurrences of the same pair; with counts clipped to one per record they return to
+it. Dotted lines mark the support that DP itself requires (Theorem~\ref{thm:floor}).}
+\label{fig:support}
+\end{figure}
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.96\linewidth]{figures/nsweep.pdf}
+\caption{Growing the corpus at a fixed vocabulary size. The count of the last merges rises
+roughly in proportion to the number of training records (left), and the share of members
+caught falls towards chance (right). One seed.}
+\label{fig:nsweep}
+\end{figure}
+
+\paragraph{One quantity across corpora.}
+Figure~\ref{fig:support} plots every plain-BPE run we have by the count of its last merges.
+Molecules and log lines fall on a single curve. When that count is 1, most members are caught
+(median 88\% and 52\%); at 2, 16\% and 6\%; at 3 to 6, 4\% and 1.5\%; from about 10 upward the
+attack is at chance. Machine records trained on raw counts are the exception (35\% caught at
+counts of 7 to 15), and the reason is instructive: one machine can supply up to 16 occurrences
+of a pair, so the count overstates how many records stand behind a merge. With counts clipped
+to one per record, count and number of records coincide and machines return to the curve
+(1.3\% at a count of 3). We therefore call the number of distinct records behind a merge its
+\emph{record support}, and treat it as the quantity that governs leakage.
+
+\paragraph{A prediction: a larger corpus closes the leak.}
+If pair frequencies are stable, the count of the $V$-th merge grows in proportion to the corpus.
+At a fixed $V$, a larger corpus should therefore raise support and remove the leak.
+Figure~\ref{fig:nsweep} confirms it. For SMILES at $V=8{,}192$, going from 2{,}500 to 80{,}000
+training molecules raises the last-merge count from 1 to 12 and lowers \tpr{} from 83\% to
+2.0\%. For log lines at $V=16{,}384$, going from 2{,}500 to 40{,}000 lines lowers it from 94\% to
+1.5\%. This also reconciles our results with Tong et al., who needed whole datasets as the unit:
+at web scale every merge of a large vocabulary is supported by a very large number of documents.
+Record-level leakage is a property of small corpora with large vocabularies, which is the
+regime of domain-specific tokenizers.
+
+\paragraph{Which attack.}
+The Vocabulary Overlap attack of Tong et al., their strongest at dataset level, is close to
+chance on single records with 16 to 32 shadow tokenizers (AUC 0.50). We first read this as
+``no record-level leakage''. That was wrong: the attack is underpowered, not blind. With 128
+shadows a variant restricted to tokens the candidate contains reaches AUC 0.70 and \tpr{} 30\% on
+SMILES at $V=16{,}384$. Frequency Estimation is still stronger (AUC 0.81) and about $100\times$
+cheaper, so we use it throughout.
+
+% ---------------------------------------------------------------------------
+\section{Laplace noise on every merge is not differentially private}
+\label{sec:broken}
+
+\subsection{The proof}
+
+\begin{proposition}
+\label{prop:notdp}
+Let $D'=D\cup\{x\}$ where $x$ contains an adjacent byte pair $p^\ast$ that occurs in no record
+of $D$. Under mechanism~L with any noise scale $b>0$, let $\pi>0$ be the probability that
+$p^\ast$ is the first merge on input $D'$. Then mechanism~L is not $(\eps,\delta)$-DP for any
+finite $\eps$ and any $\delta<\pi$.
+\end{proposition}
+\begin{proof}
+On $D'$ the pair $p^\ast$ is a candidate, and since Laplace noise has full support it has the
+largest noisy count with some probability $\pi>0$. On $D$ it is not a candidate, so it is merged
+first with probability $0$. DP would require $\pi\le e^{\eps}\cdot 0+\delta$.
+\end{proof}
+
+The report-noisy-max guarantee~\cite[Claim~3.9]{dworkroth} is for a \emph{fixed} list of
+queries. In BPE the list $Q_t(D)$ is itself computed from the private data, and a pair that
+exists only because one record contains it reveals that record as soon as it is released. This
+is the impossibility of partition selection without a $\delta$~\cite{korolova,desfontaines},
+appearing inside every step of BPE. The naive accountant charges for the noisy choice among
+candidates and nothing for the candidates' identities.
+
+\paragraph{Why more noise does not help.}
+The failure probability is not a small technicality, and it grows with $b$. Pairs that occur in
+a single record have a clipped count of at most $C$, far below the count of any pair plain BPE
+would merge, so plain BPE never selects them. Under mechanism~L, as $b$ grows the choice
+approaches a uniform draw from $Q_t$, most of which is rare pairs, so tokens unique to one record
+are created at a steady rate. The claimed $\eps$ tends to zero as $b\to\infty$, while the number
+of record-unique tokens rises. (At very large $V$ plain BPE already creates such tokens through
+its last merges, so there the noise does not add to the leak; it only fails to remove it.)
+
+\subsection{The evidence}
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.86\linewidth]{figures/laplace.pdf}
+\caption{Mechanism~L at $V=8{,}192$. As the noise scale grows, more members are caught
+(left) and compression falls (right). Thick bars span seeds at the two ends of the sweep.}
+\label{fig:laplace}
+\end{figure}
+
+\paragraph{Noise sweep.}
+Figure~\ref{fig:laplace} shows mechanism~L at $V=8{,}192$ with $C=1$. On log lines, raising $b$
+from 0.25 to 25 raises \tpr{} from 1.3\% to 16\% and costs a third of the compression
+(9.1 to 6.2 bytes per token). On
+molecules the trend is not monotone, but \tpr{} is higher at $b=25$ than at $b=0.25$ (23\%
+against 19\%) and compression falls by a quarter. Noise buys no privacy here and costs utility.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.72\linewidth]{figures/audit.pdf}
+\caption{Claimed against audited privacy for mechanism~L at $V=32{,}768$. The line is the
+$\eps$ the naive accountant reports. Points are 95\%-confidence lower bounds on the true $\eps$
+from a one-run audit (mean over seeds; bars span seeds). Where a point lies above the line, the
+claim is refuted.}
+\label{fig:audit}
+\end{figure}
+
+\begin{table}[tbp]
+\centering\small
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{\input{tables/audit.tex}}
+\caption{One-run audit of mechanism~L at $V=32{,}768$, $C=1$ ($T=32{,}512$ merges). The claimed
+$\eps$ uses $\delta=10^{-6}$. ``Refuted'' means the audited lower bound exceeds the claim on
+every seed.}
+\label{tab:audit}
+\end{table}
+
+\paragraph{Audit.}
+An accountant gives an upper bound on $\eps$; an attack gives a lower bound. If the lower
+bound exceeds the upper bound, the accounting is wrong, not merely loose. We use the
+one-run audit of Steinke, Nasr and Jagielski~\cite{steinke}, which is valid for a single
+trained tokenizer. Each candidate is made a member by an independent fair coin. The auditor
+guesses ``member'' for the $r$ candidates with the highest attack scores and abstains on the
+rest. If the mechanism is $(\eps,\delta)$-DP, the number $W$ of correct guesses satisfies
+\begin{equation}
+\label{eq:steinke}
+\Pr[W\ge v]\;\le\; f(v)+2m\delta\cdot\max_{1\le i\le m}\frac{f(v-i)-f(v)}{i},
+\qquad f(v)=\Pr\Bigl[\mathrm{Bin}\bigl(r,\tfrac{e^{\eps}}{e^{\eps}+1}\bigr)\ge v\Bigr],
+\end{equation}
+where $m$ is the number of candidates~\cite[Cor.~5.4]{steinke}. We report the largest $\eps$
+that the observed $(r,v)$ rejects at 95\% confidence. The number of guesses $r$ is taken from a
+fixed grid and the confidence level is Bonferroni-corrected over the grid.
+
+Figure~\ref{fig:audit} and Table~\ref{tab:audit} give the result at $V=32{,}768$. At $b=500$ the
+accountant claims $\eps=2.03$; the audit certifies a larger $\eps$ on both corpora and every seed.
+Quadrupling the noise to $b=2{,}000$ lowers the claim to $0.48$ and leaves the audited bound
+above 4.1 on every seed. In one SMILES run at $b=500$, 998 of the attacker's 1{,}000 most confident guesses
+are correct; if $\eps$ were 2.03, the expected number would be at most about 884. The audited
+bound is itself conservative: it is limited by the precision of this one attack, and
+Proposition~\ref{prop:notdp} says the true $\eps$ is infinite for the $\delta$ claimed. To see
+that $\pi$ exceeds the claimed $\delta=10^{-6}$, recall that DP is worst-case over datasets: if
+$D$ is a single record sharing no byte pair with $x$ and $C=1$, all counts on $D'$ equal 1, every
+pair is equally likely to win, and $\pi\ge 1/(2(L-1))$.
+
+% ---------------------------------------------------------------------------
+\section{A mechanism with a proof: the noisy threshold}
+\label{sec:fixed}
+
+The standard repair for a data-dependent candidate set is a threshold~\cite{korolova,gopi}: a
+pair must clear $\tau$ after noise, so that a pair held by one record almost never does.
+In an iterative algorithm the threshold needs noise of its own.
+
+\begin{theorem}
+\label{thm:noisy}
+Let $q(s)=\tfrac12 e^{-s/b}\bigl(1+\tfrac{s}{2b}\bigr)$ for $s \ge 0$, the probability that the
+difference of two independent $\Lap(b)$ variables is at least $s$. Assume $\tau\ge C$. Each step
+of mechanism~N is $(\eps_0,\delta_0)$-DP with
+\[
+\eps_0=\frac{C}{b},\qquad \delta_0=e^{\eps_0}\,(L-1)\,q(\tau-C).
+\]
+Consequently the full mechanism with at most $T_{\max}$ merges is
+$(T_{\max}\eps_0,\;T_{\max}\delta_0)$-DP, and also
+$\bigl(\sqrt{2T_{\max}\ln(1/\delta')}\,\eps_0+T_{\max}\eps_0(e^{\eps_0}-1),\;T_{\max}\delta_0+\delta'\bigr)$-DP
+for every $\delta'>0$.
+\end{theorem}
+\begin{proof}
+Fix the merges made so far and neighbours $D'=D\cup\{x\}$. Write $M$ for one step of the
+mechanism.
+
+\emph{Step 1: same candidates.} Let $M'(D')$ be the step run on $D'$ but with candidates
+restricted to $Q_t(D)\cup\{\stopsym\}$. Then $M(D)$ and $M'(D')$ are report-noisy-max over the
+same candidates. By Lemma~\ref{lem:one}(a) every pair's score rises by an amount in $[0,C]$ from
+$D$ to $D'$, and the score $\tau$ of \stopsym{} does not move. Report-noisy-max with $\Lap(b)$
+noise over scores that all move in the same direction by at most $C$ is $(C/b)$-DP, by the
+argument of \cite[Claim~3.9]{dworkroth} scaled by $C$, so $M(D)$ and $M'(D')$ are $\eps_0$-indistinguishable.
+
+\emph{Step 2: new pairs.} Run $M(D')$ and $M'(D')$ with the same noise. They differ only if a
+pair in $Q_t(D')\setminus Q_t(D)$ wins, which requires its noisy count to exceed the noisy score
+of \stopsym. By Lemma~\ref{lem:one}(b) there are at most $L-1$ such pairs, each with count at
+most $C$, so each beats \stopsym{} with probability at most
+$\Pr[C+Z_p\ge\tau+Z_0]=q(\tau-C)$. By a union bound the two outputs differ with probability at
+most $\beta=(L-1)\,q(\tau-C)$. Hence for every set $S$,
+\begin{align*}
+\Pr[M(D')\in S]&\le \Pr[M'(D')\in S]+\beta\le e^{\eps_0}\Pr[M(D)\in S]+\beta,\\
+\Pr[M(D)\in S]&\le e^{\eps_0}\Pr[M'(D')\in S]\le e^{\eps_0}\bigl(\Pr[M(D')\in S]+\beta\bigr).
+\end{align*}
+Both directions hold with $\delta_0=e^{\eps_0}\beta$.
+
+\emph{Step 3: composition.} The bound above holds for every prefix of merges, and each merge is
+chosen adaptively given the earlier ones, which basic and advanced composition~\cite{drv} allow.
+Ties have probability zero. After \stopsym{} the output is
+constant. The loop runs at most $T_{\max}$ steps, a public number.
+\end{proof}
+
+\begin{remark}[The noise-free threshold is a pitfall]
+With a fixed threshold (mechanism~F), steps that output a pair are covered by the same argument.
+The \stopsym{} outcome is not: it has probability $\prod_{p\in Q_t}\Pr[c_t(p)+Z_p<\tau]$, and one
+record can lower up to $L-1$ of these factors, each by up to $e^{C/b}$. The best bound we can
+prove for that step is $(L-1)\,C/b$, not $C/b$. The ratio is attained when the pairs of $x$
+already have counts above $\tau$; such a \stopsym{} event is unlikely but not negligible, so the
+step is not $(C/b,\delta)$-DP for a negligible $\delta$. The noisy threshold removes the problem
+at no practical cost, so it is the version we recommend. Our first design used the fixed threshold.
+\end{remark}
+
+\begin{table}[tbp]
+\centering\small
+\input{tables/dp.tex}
+\caption{The noisy-threshold mechanism on BGL, designed for a target $(\eps,10^{-6})$ over
+$T_{\max}=V_{\max}-256$ merges with $C=1$ (under Theorem~\ref{thm:noisy} these runs satisfy
+$\delta\le 1.03\times 10^{-6}$; one seed), against plain BPE stopped at the same realised
+vocabulary. TPR is \tpr{} in percent (chance is 1); B/tok is bytes per token. Training pools:
+10{,}000 log lines, 2{,}000 machines. Where no merge is made the tokenizer is the raw bytes.}
+\label{tab:dp}
+\end{table}
+
+\paragraph{Choosing parameters.}
+We fix $(\eps,\delta)$ in advance, choose $b$ so that composition over $T_{\max}$ steps gives
+$\eps$, and choose $\tau$ so that $T_{\max}\delta_0$ uses the remaining $\delta$. The budget is
+charged for the maximum number of merges, not the number made: when the loop stops depends on
+the data, so charging only realised merges is not a valid guarantee.
+
+\paragraph{Result: valid, and nearly empty.}
+Table~\ref{tab:dp} gives the outcome on BGL for $\eps\in\{1,2,4,8\}$. This is consistent with
+the guarantee: the attack is at chance in all 16 runs, and in 24 further runs with independent
+coin-flip membership ($\eps\in\{1,2,4,8\}$, both record types, three seeds;
+Table~\ref{tab:dpaudit}) the one-run audit returns a lower bound of 0 every time.
+But the tokenizer barely learns. At $\eps=8$ it makes 247 merges on log lines (2.55 bytes per
+token, against 8.1 for plain BPE at $V=4{,}096$, which is also at chance). On machines it makes
+no merge at all for $\eps\le 2$.
+
+\paragraph{Why it learns so little.}
+The proof forces two scales. Composition over $T$ merges forces noise
+$b\approx\sqrt{2T\ln(1/\delta)}\,C/\eps$. Keeping record-unique pairs out forces a threshold
+$\tau\approx b\,\ln(LT/\delta)$. In Table~\ref{tab:dp} this gives $\tau$ between 677 and
+11{,}473, while the training set holds 10{,}000 lines or 2{,}000 machines: a pair must occur in
+7\% or more of all records before it can be merged. Only the first few hundred merges of BPE have
+that much support. Under this accounting, the mechanism becomes useful only when the corpus is large enough that the
+merges one wants are each supported by thousands of records, and Section~\ref{sec:leak} shows
+that this is the regime in which plain BPE already leaks little.
+
+% ---------------------------------------------------------------------------
+\section{What differential privacy requires, and a cheaper way to pay for it}
+\label{sec:support}
+
+Section~\ref{sec:fixed} left a question: is ``a valid mechanism learns almost nothing'' a fact
+about DP, or about that mechanism? This section answers it in three steps: a floor that no
+mechanism can beat, the distance between that floor and per-merge noise, and a mechanism that
+covers part of the distance.
+
+\subsection{A floor on record support}
+
+Call a trainer \emph{data-grounded} if every token it outputs, other than the 256 single bytes,
+occurs as a substring of at least one training record. Every mechanism in this report is,
+except the public-base construction of Section~\ref{sec:vsize}.
+
+\begin{theorem}[Support floor]
+\label{thm:floor}
+Let $M$ be an $(\eps,\delta)$-DP, data-grounded trainer, and let $D$ be a dataset in which the
+string $s$ of at least two bytes occurs in exactly $k$ records. Then
+\[
+\Pr\bigl[s \text{ is a token of } M(D)\bigr]\;\le\;\delta\,\frac{e^{k\eps}-1}{e^{\eps}-1}.
+\]
+\end{theorem}
+\begin{proof}
+Remove the $k$ records that contain $s$ one at a time, giving $D=D_0,D_1,\dots,D_k$ with
+consecutive datasets neighbours. Let $S$ be the set of outputs that have $s$ as a token. DP gives
+$\Pr[M(D_i)\in S]\le e^{\eps}\Pr[M(D_{i+1})\in S]+\delta$ for each $i$, and unrolling,
+\[
+\Pr[M(D_0)\in S]\;\le\; e^{k\eps}\Pr[M(D_k)\in S]+\delta\sum_{i=0}^{k-1}e^{i\eps}.
+\]
+No record of $D_k$ contains $s$, so a data-grounded trainer outputs it with probability $0$.
+\end{proof}
+
+\noindent
+So for a token to be learned with probability at least $\tfrac12$ at $\delta=10^{-6}$, it must
+be supported by at least $k_{\min}=14,\,8,\,5,\,3$ records at $\eps=1,2,4,8$; in general
+$k_{\min}=\lceil \eps^{-1}\ln\bigl(1+(e^{\eps}-1)/(2\delta)\bigr)\rceil$, which is of order
+$\ln(1/\delta)/\eps$. This holds for every data-grounded DP trainer, whatever its design, and is the tokenizer form of the lower bound for private partition
+selection~\cite{desfontaines}. DP is, among other things, a minimum-support rule. A
+minimum-support rule is necessary for DP and not sufficient: plain BPE has no guarantee at any
+support. But it is notable that the attack in Figure~\ref{fig:support} stops working at a
+support of about ten, the order of magnitude that DP with $\eps$ between 1 and 2 would impose in
+any case.
+
+\subsection{How far per-merge noise is from the floor}
+
+\begin{table}[tbp]
+\centering\small
+\input{tables/floor.tex}
+\caption{The support a pair needs before it can be learned at $(\eps,10^{-6})$, on BGL log
+lines: the floor of Theorem~\ref{thm:floor}, and the threshold $\tau$ of the batched mechanism
+(Theorem~\ref{thm:batched}) and of the per-merge mechanism (Theorem~\ref{thm:noisy},
+$V_{\max}=1{,}024$). For the batched mechanism $\tau$ applies to nominated counts
+(Section~\ref{sec:batchedmech}).}
+\label{tab:floor}
+\end{table}
+
+Table~\ref{tab:floor} sets the floor against the thresholds our mechanisms use. The per-merge
+mechanism needs a support of 680 to 4{,}500, more than 200 times the floor. We do not
+know whether the floor is attainable by an iterative trainer, but a gap of that size suggests the
+per-merge design overpays, and the next mechanism confirms it. Its cost comes from composition: it asks $T$ adaptive questions and
+each one is charged, although every question is about the same counts.
+
+\subsection{Batched rounds}
+\label{sec:batchedmech}
+
+The alternative is to ask fewer questions and release many merges per answer. Mechanism~B runs
+for a fixed number of rounds $R$. In round $r$:
+\begin{enumerate}[leftmargin=1.6em]
+\item Segment every record with the merges released so far.
+\item Each record \emph{nominates} the distinct adjacent pairs it contains. A record with more
+than $k_0$ of them nominates a uniformly random $k_0$, drawn afresh each round with coins
+independent of the data and of the other records' choices.
+\item Let $h_r(p)$ be the number of records that nominate $p$.
+\item For every pair with $h_r(p)>0$ draw $\hat h_r(p)=h_r(p)+N(0,\sigma^2)$, and release the
+pairs with $\hat h_r(p)\ge\tau$ together with their noisy counts.
+\item Append the released pairs to the merge list in decreasing order of noisy count, keeping
+at most $\lceil T_{\max}/R\rceil$ per round.
+\end{enumerate}
+Step~5 is post-processing. A token of $2^r$ bytes can appear by round $r$, so a handful of rounds
+suffices. The design is $R$ rounds of private set union~\cite{gopi} over adjacent pairs,
+interleaved with re-segmentation.
+
+\begin{theorem}
+\label{thm:batched}
+Let $\bar\Phi$ be the upper tail of the standard normal distribution, and let
+$R$, $k_0$, $\sigma>0$, $\tau\ge 1$ and $T_{\max}$ be fixed in advance, independently of the data.
+For every $\delta_1\in(0,1)$, mechanism~B is $(\eps,\delta)$-DP with
+\[
+\eps=\rho+2\sqrt{\rho\ln(1/\delta_1)},\qquad \rho=\frac{R\,k_0}{2\sigma^2},\qquad
+\delta=\delta_1+e^{\eps}\,R\,k_0\,\bar\Phi\!\Bigl(\frac{\tau-1}{\sigma}\Bigr).
+\]
+\end{theorem}
+\begin{proof}
+Fix neighbours $D'=D\cup\{x\}$. In a given round call a pair \emph{new} if $x$ nominates it and
+no record of $D$ does.
+
+\emph{Step 1: new pairs.} Let $B'$ be mechanism~B run on $D'$, except that in every round new
+pairs are discarded before noise is added. Run $B(D')$ and $B'(D')$ with the same nominations
+and the same noise. Their outputs agree unless a new pair clears the threshold in some round. In
+any round, while the outputs still agree, there are at most $k_0$ new pairs, each with count 1,
+and each clears the threshold with probability $\bar\Phi((\tau-1)/\sigma)$. By a union bound over pairs
+and rounds the outputs differ with probability at most
+$\beta=R\,k_0\,\bar\Phi((\tau-1)/\sigma)$.
+
+\emph{Step 2: shared pairs.} Compare $B'(D')$ with $B(D)$. The nominations of the records of $D$
+have the same joint law under $D$ and $D'$, since each is drawn with independent coins. Given
+the same merges so far and the same nominations by the records of $D$, both add $N(0,\sigma^2)$ noise to the counts of the same
+pairs, and the two count vectors differ only by the nominations of $x$ among those pairs: at
+most $k_0$ coordinates, each by 1, so by at most $\sqrt{k_0}$ in Euclidean norm. The R\'enyi
+divergence of order $\alpha$ between two such Gaussians is at most
+$\alpha k_0/(2\sigma^2)$~\cite{bunsteinke}. Averaging over the nominations does not increase it
+(R\'enyi divergence is jointly quasi-convex); thresholding and sorting are post-processing, as
+are the per-round cap, the removal of duplicate strings and stopping when the vocabulary is
+full; and over $R$ adaptive rounds the divergences add. So the R\'enyi divergence of every order $\alpha>1$
+between $B'(D')$ and $B(D)$ is at most $\alpha\rho$ in both directions, which
+implies~\cite[Prop.~1.3 and Lemma~3.5]{bunsteinke} that for every set $S$
+\begin{align*}
+\Pr[B'(D')\in S]&\le e^{\eps}\Pr[B(D)\in S]+\delta_1, &
+\Pr[B(D)\in S]&\le e^{\eps}\Pr[B'(D')\in S]+\delta_1 .
+\end{align*}
+
+\emph{Step 3: combine.} By Step~1, $|\Pr[B(D')\in S]-\Pr[B'(D')\in S]|\le\beta$. Hence
+$\Pr[B(D')\in S]\le e^{\eps}\Pr[B(D)\in S]+\delta_1+\beta$ and
+$\Pr[B(D)\in S]\le e^{\eps}\Pr[B(D')\in S]+\delta_1+e^{\eps}\beta$.
+\end{proof}
+
+Two features do the work. The number of rounds $R$ replaces the number of merges $T$ in the
+composition, and it is 6 instead of hundreds or thousands. And no bound on record length is
+needed: the cap $k_0$ plays the role of $L$, so the mechanism also applies to corpora without a
+public length bound. The price is that one record now touches up to $k_0$ counts per round,
+which is why the threshold in Table~\ref{tab:floor} is still some 35 to 50 times the floor.
+Mechanism~B is data-grounded, so Theorem~\ref{thm:floor} applies to it.
+
+\subsection{Results}
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=\linewidth]{figures/batched.pdf}
+\caption{Compression at a proved $(\eps,10^{-6})$ guarantee. The batched mechanism against the
+per-merge mechanism of Section~\ref{sec:fixed} (which needs a record-length bound and was not
+run on molecules), and against plain BPE stopped at the batched mechanism's realised
+vocabulary. Means over three seeds; bars span seeds.}
+\label{fig:batched}
+\end{figure}
+
+\begin{table}[tbp]
+\centering\small
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{\input{tables/batched.tex}}
+\caption{The batched mechanism ($R=6$, $V_{\max}=8{,}192$, $\delta=10^{-6}$; $k_0=64$, $256$ and
+$16$ for log lines, machines and molecules) on three seeds, with independent coin-flip
+membership. ``Audit'' is the largest one-run lower bound on $\eps$ over the seeds. TPR is
+\tpr{} in percent (chance is 1); B/tok is bytes per token. Per-merge: the mechanism of
+Section~\ref{sec:fixed} at $V_{\max}=1{,}024$, same seeds.}
+\label{tab:batched}
+\end{table}
+
+We chose $R=6$, $V_{\max}=8{,}192$ and $k_0$ per record type on seed 0, and then ran the
+mechanism on three fresh seeds with independent coin-flip membership, so that every run is also
+a valid audit. Figure~\ref{fig:batched} and Table~\ref{tab:batched} give the outcome.
+
+\paragraph{More merges at every budget.}
+On log lines the batched mechanism makes 525 merges at $\eps=1$ and 2{,}726 at $\eps=8$, against
+53 and 238 for the per-merge mechanism: ten to twelve times as many. Compression rises from 1.61
+to 2.69 bytes per token at $\eps=1$, and from 2.53 to 4.79 at $\eps=8$. On machines the per-merge
+mechanism learns nothing at $\eps\le 2$; the batched mechanism reaches 2.0 and 3.6 bytes per
+token there, and 4.3 against 3.4 at $\eps=8$. On molecules, where the per-merge mechanism cannot
+be calibrated for lack of a length bound, it reaches 3.1 to 4.3 bytes per token.
+
+\paragraph{The guarantee is not refuted.}
+In all 36 runs the attack is at chance (\tpr{} between 0.7\% and 1.1\% on average, AUC between
+0.49 and 0.51), and the one-run audit's lower bound on $\eps$ never exceeds 0.2.
+
+\paragraph{What batching does not buy.}
+Plain BPE stopped at the same vocabulary compresses better (7.1 against 4.8 bytes per token on
+log lines at $\eps=8$), because batched merges overlap and nominations are subsampled, and at
+these sizes plain BPE is also at chance. So the batched mechanism does not beat the baseline of
+Section~\ref{sec:vsize} either. What it changes is the price of a proof: a formal
+$(\eps,\delta)$ guarantee now costs a fifth to a third of the compression of plain BPE at the
+same vocabulary size, where the per-merge mechanism could not reach that vocabulary size at all.
+
+% ---------------------------------------------------------------------------
+\section{Vocabulary size is the baseline}
+\label{sec:vsize}
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.98\linewidth]{figures/plane.pdf}
+\caption{Privacy against utility. The grey curve is plain BPE as the vocabulary grows. A
+mechanism is worth its complexity only if it lies below that curve. Laplace with a threshold
+lies on it or above it; Laplace on every merge lies above it; the proved mechanism sits at its
+low-utility end. Only runs that start from a public base vocabulary (left panel) fall below it,
+and not all of them do.}
+\label{fig:plane}
+\end{figure}
+
+\begin{table}[tbp]
+\centering\small
+\input{tables/thr.tex}
+\caption{Laplace with a fixed threshold ($b=1$, $C=1$, $V_{\max}=32{,}768$) against plain BPE
+stopped at the same realised vocabulary. TPR is \tpr{} in percent; B/tok is bytes per token.
+One seed.}
+\label{tab:thr}
+\end{table}
+
+A threshold makes training stop early, so a thresholded mechanism ends with a small vocabulary,
+and Section~\ref{sec:leak} showed that a small vocabulary is private by itself. To separate the
+two effects we ran, for every thresholded run, plain BPE stopped at exactly the same realised
+vocabulary (Table~\ref{tab:thr}). On SMILES, Laplace with a threshold of 15 brings \tpr{} from
+97\% down to 0.97\%, which looks like a successful defence. Plain BPE at the same size
+($V=1{,}802$) gives 1.34\%. At every matched size the two are within noise of each other, and at
+low thresholds the mechanism is worse (37\% against 8.5\% on log lines at $\tau=10$). The same
+holds for the proved mechanisms in Tables~\ref{tab:dp} and~\ref{tab:batched}: plain BPE at
+the same realised vocabulary is also at chance.
+
+Figure~\ref{fig:plane} puts every mechanism on one privacy--utility plane. Plain BPE swept over
+$V$ is the curve to beat, and it is the trade-off curve our proposal promised, with the correct
+axis: vocabulary size, not $\eps$. Without the matched control we would have reported the
+threshold as a working defence.
+
+\paragraph{The one construction below the curve.}
+The ``vocabulary expansion'' direction of our proposal starts from a base vocabulary trained on
+public in-domain data and adds private tokens in a single thresholded round. On SMILES it falls
+below the curve: the public base alone gives \tpr{} 0.87\% at 6.7 bytes per token, where plain
+BPE trained on the private data gives 5.5\% at the same compression. But the gain comes from the
+public base, which costs no privacy, and not from the private round: the most common string the
+base still fragments occurs in 0.13\% of records, far too rare to clear a DP threshold. The
+construction also assumes in-domain public data, which is exactly what the proprietary settings
+motivating this project lack.
+
+% ---------------------------------------------------------------------------
+\section{Clipping and memorised secrets}
+\label{sec:clip}
+
+There is one case where vocabulary size is not the right control: a record that repeats a
+string of its own. BGL machine records do this, since the machine identifier appears 16 times
+in each record and in no other record. Such a record can lift its own string above the
+last-merge count single-handedly.
+
+\begin{proposition}
+\label{prop:clip}
+Suppose every merge is made at a clipped count of at least $f$. Then every token, at the time it
+is created, occurs in at least $\lceil f/C\rceil$ distinct training records. In particular, with
+$C=1$ no string that occurs in fewer than $f$ records becomes a token, however often one record
+repeats it.
+\end{proposition}
+\begin{proof}
+One record contributes at most $C$ to a clipped count, so a count of at least $f$ needs at least
+$\lceil f/C\rceil$ records. Every token is created by merging a pair with count at least $f$.
+\end{proof}
+
+\noindent
+This is the minimum-count defence of Tong et al.~\cite{tong} made per-record by clipping. It is
+not a DP guarantee: one record can still move a count by $C$ and tip a pair over $f$.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.72\linewidth]{figures/canary.pdf}
+\caption{Planted-secret test on BGL machines. A random 8-character secret is repeated $r$ times
+inside one training record. Plain BPE learns it once $r$ exceeds the last-merge count (about 3
+at $V=16{,}384$, about 30 at $V=4{,}096$). With clipping $C=1$ at the same vocabulary size, none
+are learned. Pooled over seeds. (Planting lengthens some records, so last-merge counts differ
+slightly from Table~\ref{tab:vcurve}.)}
+\label{fig:canary}
+\end{figure}
+
+\begin{table}[tbp]
+\centering\small
+\input{tables/clip.tex}
+\caption{Membership inference on BGL machine records, with and without clipping. Clipping to
+$C=1$ removes the low-false-positive leak at nearly unchanged compression (within 4\%); AUC
+stays above chance.
+``ID kept once'' is an ablation without clipping in which each machine identifier is kept only
+at its first occurrence.}
+\label{tab:clip}
+\end{table}
+
+\paragraph{Planted secrets.}
+Following Carlini et al.~\cite{secretsharer}, we plant random 8-character secrets, each repeated
+$r$ times inside a single machine record, and ask whether the trained vocabulary encodes the
+secret in at most two tokens; no secret outside the training set does. Figure~\ref{fig:canary}
+shows the result. Plain BPE learns a secret once $r$ exceeds the count of the last merges: from
+$r=4$ at $V=16{,}384$ and from $r=32$ at $V=4{,}096$. With $C=1$ at the same vocabulary size and
+the same compression, none are learned even at $r=256$, as Proposition~\ref{prop:clip} predicts.
+$C=4$ does not help at $V=16{,}384$, because 4 exceeds the last-merge count of 3. A small
+vocabulary protects a repeated secret only while the last-merge count exceeds the number of
+repeats. Clipping removes the effect of repetition at any vocabulary size: a secret repeated $r$
+times is treated like one that occurs once, and stays out whenever the last-merge count is at
+least 2 (it is 3 and 17 in our clipped runs).
+
+\paragraph{Membership inference.}
+The same effect shows in the ordinary attack (Table~\ref{tab:clip}). At $V=16{,}384$ clipping to
+$C=1$ takes \tpr{} from 46\% to 1.4\% at the same bytes per token. In one unclipped
+tokenizer (seed 0, 52\% caught) we traced every catch: 92\% of the members caught are caught
+through a token containing part of their own machine identifier. Keeping each identifier once,
+without clipping, removes most of that leak (52\% to 12\%); the rest goes through other strings that one record repeats, such as core-file
+numbers. Clipping removes all of them at once. AUC remains 0.84, so membership signal survives
+on average; what clipping removes is the confident, low-false-positive identification.
+
+\paragraph{The effect depends on the data.}
+On SMILES, and on a synthetic log corpus we used during development (templated lines with
+controlled repetition; not otherwise reported here), records do not repeat their own strings and
+clipping does not help. On the synthetic logs it raises \tpr{} from 11\% to 16\%: binarising counts compresses their
+scale, so the last merges are supported by fewer records. Clipping is a defence against
+within-record repetition and nothing else.
+
+% ---------------------------------------------------------------------------
+\section{Related work}
+
+Tong et al.~\cite{tong} introduced membership inference on tokenizers at dataset level and
+proposed a minimum-count defence, as well as a per-merge exponential-mechanism defence that they
+motivate by DP without claiming a guarantee; if its candidates are the pairs present in the data,
+Proposition~\ref{prop:notdp} applies to it as well. Published DP vocabularies are built in one
+shot: Hoory et al.~\cite{hoory} and Ponomareva et al.~\cite{ponomareva} add noise to a word
+histogram once and run the vocabulary algorithm as post-processing, and Bagdasaryan et
+al.~\cite{bagdasaryan} train a tokenizer on samples from a DP model. We are not aware of a
+published mechanism that privatises BPE merge by merge with a proof. Our batched mechanism sits
+between the two designs: each round is a one-shot noisy histogram over adjacent pairs, as in
+private set union~\cite{gopi}, and the rounds are composed with zero-concentrated
+DP~\cite{bunsteinke}. The threshold idea is
+private partition selection~\cite{korolova,gopi,desfontaines}; the pitfall of a noise-free
+threshold is related to known errors in sparse-vector variants~\cite{lyu}. Our audit follows
+Jagielski et al.~\cite{jagielski} and Steinke et al.~\cite{steinke}.
+
+% ---------------------------------------------------------------------------
+\section{Limitations}
+
+\begin{itemize}
+\item \textbf{Scale.} Pools are 20{,}000 records (4{,}000 machines, limited by memory), far
+smaller than a production corpus. Our own analysis says leakage depends on vocabulary size
+relative to corpus size, so absolute numbers will shift with scale; the corpus-size sweep (Figure~\ref{fig:nsweep})
+covers only 2{,}500 to 80{,}000 training records and one seed.
+\item \textbf{Seeds.} Headline configurations use five seeds and audits three. The threshold
+sweeps, Table~\ref{tab:dp} and the identifier ablation use one. Near the onset of
+leakage the seed-to-seed spread is large (Table~\ref{tab:vcurve}).
+\item \textbf{Batched mechanism.} Its settings ($R$, $V_{\max}$, $k_0$) were chosen from 30
+candidates on an independent draw from the same corpus (seed 0, not disjoint from the evaluation
+pools) and are treated as public constants; no privacy is charged for the choice. It narrows the
+gap to the floor of Theorem~\ref{thm:floor} but leaves a factor of 35 to 50 on log lines, and we
+do not know whether the floor is attainable. Its vocabulary is less efficient than plain BPE's at the same size.
+\item \textbf{Support law.} Figure~\ref{fig:support} is an empirical regularity for one attack,
+and the corpus-size sweep uses one seed. Theorem~\ref{thm:floor} says large support is necessary
+for DP; nothing here proves it sufficient for privacy.
+\item \textbf{Audit power.} The audit can refute a claim but never prove one, and with
+this attack and pool size it certifies at most $\eps\approx 4.8$. ``Never refuted'' for mechanism~N is weak
+evidence; the guarantee rests on Theorem~\ref{thm:noisy}.
+\item \textbf{Baseline not run.} We did not compare against a one-shot DP histogram
+vocabulary~\cite{hoory}, the strongest published alternative. It pays for one query instead of
+$T$ and is the natural next experiment.
+\item \textbf{Utility.} Bytes per token is the only utility measure; no downstream model was
+trained. The vocabulary-expansion numbers use a greedy encoder and are lower bounds.
+\item \textbf{One attack.} A defence could in principle target the Frequency Estimation
+statistic specifically. The audit bounds are lower bounds for any attack, so the refutations
+stand, but ``at chance'' is with respect to this attack.
+\end{itemize}
+
+% ---------------------------------------------------------------------------
+\section{Conclusion}
+
+We set out to build a differentially private BPE by adding noise to merge selection. The direct
+construction is not private: its candidate set depends on the data, the accountant does not
+charge for that, and an audit refutes the claimed $\eps$. A noisy stopping threshold gives a
+correct per-merge mechanism, but it learns almost nothing. The floor that DP itself imposes is
+only a handful of records; the per-merge design sits more than 200 times above it, and much of
+that is the cost of composing hundreds of adaptive steps. Releasing merges in a few batched
+rounds keeps the proof and, on log lines, learns about ten times as many merges. Across all of this one quantity organises the results:
+the number of records that support the last merges. The attack works when it is one or two and
+fails beyond about ten; it grows with the corpus; DP imposes a floor on it; and clipping makes
+the trainer count it honestly. The practical guidance follows. Choose the vocabulary size so
+that the last merges are supported by many records. Clip each record's contribution to one,
+which costs almost nothing in compression and stops a record from writing its own repeated
+strings into the vocabulary. If a formal guarantee is required, batch the merges. And do not
+report an $\eps$ for an iterative vocabulary mechanism without auditing it.
+
+% ---------------------------------------------------------------------------
+\begin{thebibliography}{99}\small
+
+\bibitem{tong} M.~Tong, Y.~Du, K.~Chen, W.~Zhang, and N.~Li.
+Membership inference attacks on tokenizers of large language models. 2026.
+
+\bibitem{sennrich} R.~Sennrich, B.~Haddow, and A.~Birch.
+Neural machine translation of rare words with subword units. In \emph{ACL}, 2016.
+
+\bibitem{smilespe} X.~Li and D.~Fourches.
+SMILES pair encoding: a data-driven substructure tokenization algorithm for deep learning.
+\emph{J.\ Chem.\ Inf.\ Model.}, 2021.
+
+\bibitem{lira} N.~Carlini, S.~Chien, M.~Nasr, S.~Song, A.~Terzis, and F.~Tram\`er.
+Membership inference attacks from first principles. In \emph{IEEE S\&P}, 2022.
+
+\bibitem{dworkroth} C.~Dwork and A.~Roth.
+The algorithmic foundations of differential privacy.
+\emph{Foundations and Trends in Theoretical Computer Science}, 2014.
+
+\bibitem{drv} C.~Dwork, G.~Rothblum, and S.~Vadhan.
+Boosting and differential privacy. In \emph{FOCS}, 2010.
+
+\bibitem{steinke} T.~Steinke, M.~Nasr, and M.~Jagielski.
+Privacy auditing with one (1) training run. In \emph{NeurIPS}, 2023. arXiv:2305.08846
+(the corollary number we cite is the arXiv version's).
+
+\bibitem{bunsteinke} M.~Bun and T.~Steinke.
+Concentrated differential privacy: simplifications, extensions, and lower bounds.
+In \emph{TCC}, 2016.
+
+\bibitem{jagielski} M.~Jagielski, J.~Ullman, and A.~Oprea.
+Auditing differentially private machine learning: how private is private SGD?
+In \emph{NeurIPS}, 2020.
+
+\bibitem{korolova} A.~Korolova, K.~Kenthapadi, N.~Mishra, and A.~Ntoulas.
+Releasing search queries and clicks privately. In \emph{WWW}, 2009.
+
+\bibitem{gopi} S.~Gopi, P.~Gulhane, J.~Kulkarni, J.~Shen, M.~Shokouhi, and S.~Yekhanin.
+Differentially private set union. In \emph{ICML}, 2020.
+
+\bibitem{desfontaines} D.~Desfontaines, J.~Voss, B.~Gipson, and C.~Mandayam.
+Differentially private partition selection. \emph{PoPETs}, 2022.
+
+\bibitem{lyu} M.~Lyu, D.~Su, and N.~Li.
+Understanding the sparse vector technique for differential privacy. \emph{PVLDB}, 2017.
+
+\bibitem{secretsharer} N.~Carlini, C.~Liu, \'U.~Erlingsson, J.~Kos, and D.~Song.
+The secret sharer: evaluating and testing unintended memorization in neural networks.
+In \emph{USENIX Security}, 2019.
+
+\bibitem{hoory} S.~Hoory et al.
+Learning and evaluating a differentially private pre-trained language model.
+In \emph{Findings of EMNLP}, 2021.
+
+\bibitem{ponomareva} N.~Ponomareva, J.~Bastings, and S.~Vassilvitskii.
+Training text-to-text transformers with privacy guarantees. In \emph{Findings of ACL}, 2022.
+
+\bibitem{bagdasaryan} E.~Bagdasaryan, C.~Song, R.~van Dalen, M.~Seigel, and \'A.~Cahill.
+Training a tokenizer for free with private federated learning. 2022.
+
+\bibitem{zinc} J.~Irwin, T.~Sterling, M.~Mysinger, E.~Bolstad, and R.~Coleman.
+ZINC: a free tool to discover chemistry for biology. \emph{J.\ Chem.\ Inf.\ Model.}, 2012.
+
+\bibitem{loghub} J.~Zhu, S.~He, P.~He, J.~Liu, and M.~Lyu.
+Loghub: a large collection of system log datasets for AI-driven log analytics.
+In \emph{ISSRE}, 2023.
+
+\end{thebibliography}
+
+% ---------------------------------------------------------------------------
+\appendix
+\section{Additional results}
+
+\begin{table}[h]
+\centering\small
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{\input{tables/vcurve.tex}}
+\caption{Plain BPE across vocabulary sizes: mean $\pm$ standard deviation over seeds. The
+last-merge count is the pair count at which the final merges were made.}
+\label{tab:vcurve}
+\end{table}
+
+\begin{table}[h]
+\centering\small
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{\input{tables/dpaudit.tex}}
+\caption{One-run audit of the noisy-threshold mechanism on BGL ($V_{\max}=1{,}024$,
+$\delta=10^{-6}$, independent coin-flip membership). The audited lower bound is 0 in every run:
+the claim is never refuted.}
+\label{tab:dpaudit}
+\end{table}
+
+\paragraph{Saturation.} On SMILES, BPE runs out of pairs to merge at $V=49{,}386$. There the
+attack reaches AUC 0.999 and \tpr{} 97.1\%, and only 9.6\% of the vocabulary is ever used on
+held-out molecules: nine tokens in ten are memorised training strings.
+
+\paragraph{A constraint on the threshold.}
+Selection is a maximum over all candidate pairs, so with $n$ candidates the largest noise term is
+about $b\ln n$. A threshold below that never stops training: with $b\ge 25$ in our sweeps the
+fixed-threshold mechanism ran to $V_{\max}$ and behaved like mechanism~L. So $\tau$ must exceed
+$b\ln n$, and a per-step $\delta_0$ above about $L/(2n)$ buys nothing.
+
+\section{Reproducibility}
+
+All code is in the project repository. \texttt{scripts/run\_experiment.py} runs one
+configuration and writes a JSON file with the configuration, attack results, utility, the
+accountant's claim and the audit. \texttt{scripts/seed\_suite.sh},
+\texttt{scripts/audit\_suite.sh}, \texttt{scripts/nsweep\_suite.sh} and
+\texttt{scripts/batched\_suite.sh} reproduce the multi-seed, audit, corpus-size and batched
+runs, and
+\texttt{scripts/make\_report\_assets.py} regenerates every figure and table in this report from
+those files. The per-merge mechanisms are in \texttt{dpbpe/selectors.py}, the batched mechanism in
+\texttt{dpbpe/batched.py}, and the accounting, the support floor and the one-run audit in
+\texttt{dpbpe/accountant.py}.
+
+\end{document}

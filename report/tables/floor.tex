@@ -1,0 +1,11 @@
+\begin{tabular}{rrrrrrr}
+\toprule
+& Floor & \multicolumn{2}{c}{Batched, $R=6$, $k_0=64$} & \multicolumn{2}{c}{Per-merge, $T_{\max}=768$} & \\ \cmidrule(lr){3-4}\cmidrule(lr){5-6}
+$\varepsilon$ & $k_{\min}$ & $\sigma$ & $\tau$ & $b$ & $\tau$ & Ratio of $\tau$ \\
+\midrule
+1 & 14 & 107 & 658 & 154 & 4,546 & 6.9$\times$ \\
+2 & 8 & 55 & 343 & 80 & 2,343 & 6.8$\times$ \\
+4 & 5 & 28 & 186 & 42 & 1,238 & 6.7$\times$ \\
+8 & 3 & 15 & 107 & 23 & 678 & 6.3$\times$ \\
+\bottomrule
+\end{tabular}

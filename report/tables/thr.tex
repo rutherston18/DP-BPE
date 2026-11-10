@@ -1,0 +1,20 @@
+\begin{tabular}{lrrrrrr}
+\toprule
+& & & \multicolumn{2}{c}{Laplace + threshold} & \multicolumn{2}{c}{Plain BPE, same $V$} \\ \cmidrule(lr){4-5}\cmidrule(lr){6-7}
+Corpus & $\tau$ & Realised $V$ & TPR & B/tok & TPR & B/tok \\
+\midrule
+SMILES & 10 & 4,464 & 6.29 & 6.65 & 5.46 & 6.66 \\
+SMILES & 15 & 1,802 & 0.97 & 5.68 & 1.34 & 5.50 \\
+SMILES & 25 & 1,167 & 0.85 & 5.07 & 0.93 & 4.90 \\
+SMILES & 50 & 765 & 1.04 & 4.42 & 0.85 & 4.27 \\
+SMILES & 100 & 567 & 0.95 & 3.91 & 1.13 & 3.79 \\
+SMILES & 200 & 454 & 0.88 & 3.42 & 1.09 & 3.36 \\
+\midrule
+BGL line & 10 & 19,947 & 37.12 & 10.07 & 8.47 & 11.19 \\
+BGL line & 15 & 5,423 & 0.98 & 8.19 & 1.16 & 8.80 \\
+BGL line & 25 & 3,413 & 0.94 & 7.04 & 1.03 & 7.55 \\
+BGL line & 50 & 2,085 & 1.19 & 5.64 & 1.00 & 5.92 \\
+BGL line & 100 & 1,416 & 1.20 & 4.70 & 1.11 & 4.91 \\
+BGL line & 200 & 1,004 & 1.19 & 3.90 & 1.30 & 4.01 \\
+\bottomrule
+\end{tabular}
