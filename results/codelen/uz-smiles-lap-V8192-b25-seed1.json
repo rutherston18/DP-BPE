@@ -1,0 +1,10 @@
+{
+ "tag": "uz-smiles-lap-V8192-b25-seed1",
+ "domain": "smiles",
+ "kn1_bits_per_byte_20k": 1.8683865687577483,
+ "kn2_bits_per_byte_20k": 1.3374721525799627,
+ "kn3_bits_per_byte_20k": 1.2664536008608838,
+ "kn1_bits_per_byte_100k": 1.8637886809341069,
+ "kn2_bits_per_byte_100k": 1.2178629485430912,
+ "kn3_bits_per_byte_100k": 1.082667615880883
+}

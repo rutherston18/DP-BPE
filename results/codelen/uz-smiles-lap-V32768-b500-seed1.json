@@ -1,0 +1,10 @@
+{
+ "tag": "uz-smiles-lap-V32768-b500-seed1",
+ "domain": "smiles",
+ "kn1_bits_per_byte_20k": 2.0370461693377035,
+ "kn2_bits_per_byte_20k": 1.4919753831970144,
+ "kn3_bits_per_byte_20k": 1.4548057842599182,
+ "kn1_bits_per_byte_100k": 2.0214314640143813,
+ "kn2_bits_per_byte_100k": 1.2826102367309493,
+ "kn3_bits_per_byte_100k": 1.1977726163212978
+}

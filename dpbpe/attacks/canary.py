@@ -17,6 +17,27 @@ import numpy as np
 from dpbpe import accountant
 
 
+def evaluate_group(tokenizer, canaries, member_mask, max_tokens=2):
+    """Group canaries: a secret is 'learned' if ' ' + secret encodes to at most
+    `max_tokens` tokens. Reported by the number of planted copies g, and by the
+    number of copies that landed in member records (the secret's support)."""
+    by_g, by_m = defaultdict(list), defaultdict(list)
+    zero = []
+    for c in canaries:
+        n = len(tokenizer.encode(" " + c["secret"]))
+        learned = n <= max_tokens
+        m = int(sum(bool(member_mask[i]) for i in c["records"]))
+        by_g[c["g"]].append(learned)
+        by_m[m].append(learned)
+        if m == 0:
+            zero.append(learned)
+    return {"max_tokens": max_tokens,
+            "fpr_zero_member_copies": float(np.mean(zero)) if zero else None,
+            "per_g": {str(g): {"n": len(v), "learned": float(np.mean(v))} for g, v in sorted(by_g.items())},
+            "per_member_copies": {str(m): {"n": len(v), "learned": float(np.mean(v))}
+                                  for m, v in sorted(by_m.items())}}
+
+
 def evaluate(tokenizer, canaries, member_mask, max_tokens=2, delta=1e-6):
     ntok = np.array([len(tokenizer.encode(" " + c["secret"])) for c in canaries])
     is_mem = np.array([bool(member_mask[c["record"]]) for c in canaries])

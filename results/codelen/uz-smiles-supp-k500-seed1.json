@@ -1,0 +1,10 @@
+{
+ "tag": "uz-smiles-supp-k500-seed1",
+ "domain": "smiles",
+ "kn1_bits_per_byte_20k": 2.4007768453519116,
+ "kn2_bits_per_byte_20k": 1.5739629613806034,
+ "kn3_bits_per_byte_20k": 1.258745157889204,
+ "kn1_bits_per_byte_100k": 2.400518178444374,
+ "kn2_bits_per_byte_100k": 1.568969745576976,
+ "kn3_bits_per_byte_100k": 1.222732332858243
+}

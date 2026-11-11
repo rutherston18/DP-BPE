@@ -1,0 +1,10 @@
+{
+ "tag": "bytes-bgl-line",
+ "domain": "bgl-line",
+ "kn1_bits_per_byte_20k": 5.114157106018501,
+ "kn2_bits_per_byte_20k": 3.1104677598644273,
+ "kn3_bits_per_byte_20k": 1.8803054606333538,
+ "kn1_bits_per_byte_100k": 5.1140972968399305,
+ "kn2_bits_per_byte_100k": 3.109888414943821,
+ "kn3_bits_per_byte_100k": 1.8762302291956774
+}

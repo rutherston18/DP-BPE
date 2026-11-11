@@ -1,0 +1,14 @@
+uz-smiles-plain-V512-seed1
+uz-smiles-plain-V1536-seed1
+uz-smiles-plain-V4096-seed1
+uz-smiles-plain-V16384-seed1
+uz-smiles-batched-eps2-seed1
+uz-smiles-batchedD-eps1-seed1
+uz-smiles-lap-V8192-b25-seed1
+uz-smiles-thr-tau50-seed1
+uz-smiles-supp-k50-seed1
+uz-bgl-line-plain-V1024-seed1
+uz-bgl-line-plain-V8192-seed1
+uz-bgl-line-batched-eps1-seed1
+uz-bgl-line-batched-eps8-seed1
+uz-bgl-line-lap-V8192-b1-seed1

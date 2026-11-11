@@ -1,0 +1,18 @@
+{
+  "bpb": 0.6256334552663032,
+  "steps": 976,
+  "train_time_s": 89.2889609336853,
+  "params": 1461888,
+  "train_tokens": 1696815,
+  "budget_tokens": 8000000,
+  "epochs": 4.711999834984957,
+  "tag": "repro-bgl-line-V8192-seed1",
+  "domain": "bgl-line",
+  "protocol": "compute",
+  "lm_seed": 0,
+  "vocab": 8193,
+  "lm_train_bytes": 15392923,
+  "eval_bytes": 767405,
+  "lm_bytes_per_token": 9.071656603695748,
+  "encode_time_s": 17.99756908416748
+}

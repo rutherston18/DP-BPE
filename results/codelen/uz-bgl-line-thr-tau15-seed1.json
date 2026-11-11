@@ -1,0 +1,10 @@
+{
+ "tag": "uz-bgl-line-thr-tau15-seed1",
+ "domain": "bgl-line",
+ "kn1_bits_per_byte_20k": 1.340275764781712,
+ "kn2_bits_per_byte_20k": 0.9791632468579389,
+ "kn3_bits_per_byte_20k": 0.9424997310780678,
+ "kn1_bits_per_byte_100k": 1.339240743169218,
+ "kn2_bits_per_byte_100k": 0.8955634348641518,
+ "kn3_bits_per_byte_100k": 0.8130650739716502
+}

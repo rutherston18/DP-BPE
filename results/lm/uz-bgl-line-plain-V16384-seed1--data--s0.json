@@ -1,0 +1,21 @@
+{
+  "bpb": 1.0080046095688349,
+  "steps": 190,
+  "train_time_s": 28.83221197128296,
+  "params": 2510464,
+  "train_tokens": 1501995,
+  "budget_tokens": 1561231,
+  "epochs": 1.0362750874670021,
+  "learnable_c10": 0.7250744047619048,
+  "learnable_c100": 0.14608134920634921,
+  "learnable_c1000": 0.014136904761904762,
+  "tag": "uz-bgl-line-plain-V16384-seed1",
+  "domain": "bgl-line",
+  "protocol": "data",
+  "lm_seed": 0,
+  "vocab": 16385,
+  "lm_train_bytes": 15392923,
+  "eval_bytes": 767405,
+  "lm_bytes_per_token": 10.248318403190423,
+  "encode_time_s": 64.43281817436218
+}

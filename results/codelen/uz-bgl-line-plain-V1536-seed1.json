@@ -1,0 +1,10 @@
+{
+ "tag": "uz-bgl-line-plain-V1536-seed1",
+ "domain": "bgl-line",
+ "kn1_bits_per_byte_20k": 1.727080498484941,
+ "kn2_bits_per_byte_20k": 1.0484770613539753,
+ "kn3_bits_per_byte_20k": 0.8941598185085092,
+ "kn1_bits_per_byte_100k": 1.7267718104076162,
+ "kn2_bits_per_byte_100k": 1.0241476096286577,
+ "kn3_bits_per_byte_100k": 0.8276363833390233
+}

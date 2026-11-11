@@ -1,0 +1,10 @@
+{
+ "tag": "uz-bgl-line-lap-V8192-b25-seed1",
+ "domain": "bgl-line",
+ "kn1_bits_per_byte_20k": 1.647061594967109,
+ "kn2_bits_per_byte_20k": 1.033106791052259,
+ "kn3_bits_per_byte_20k": 0.9428666385553338,
+ "kn1_bits_per_byte_100k": 1.6456105561213161,
+ "kn2_bits_per_byte_100k": 0.9727567744917459,
+ "kn3_bits_per_byte_100k": 0.8353395602624685
+}

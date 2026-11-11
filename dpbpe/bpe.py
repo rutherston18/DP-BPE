@@ -219,6 +219,9 @@ class BPETokenizer:
                 "vocab": {k.hex(): v for k, v in self.vocab.items()},
                 "merges": [[a.hex(), b.hex()] for a, b in self.merges],
                 "meta": self.meta,
+                # Exact (un-noised) count behind each merge. A diagnostic for
+                # experiments only; it is not part of any private release.
+                "merge_counts": [m.get("clipped_count") for m in (self.merge_stats or [])],
             }, f)
 
     @classmethod
@@ -230,4 +233,16 @@ class BPETokenizer:
         merges = [(bytes.fromhex(a), bytes.fromhex(b)) for a, b in d["merges"]]
         tok = cls(vocab, merges)
         tok.meta = d.get("meta", {})
+        tok.merge_counts = d.get("merge_counts") or []
         return tok
+
+    def truncated(self, n_merges):
+        """The tokenizer made of the first `n_merges` merges (plain BPE stopped
+        early). Only valid for trainers that add one new token per merge."""
+        merges = self.merges[:n_merges]
+        vocab = {bytes([i]): i for i in range(256)}
+        for a, b in merges:
+            vocab.setdefault(a + b, len(vocab))
+        t = BPETokenizer(vocab, merges)
+        t.meta = dict(self.meta, truncated_to=n_merges)
+        return t

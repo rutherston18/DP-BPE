@@ -1,0 +1,15 @@
+bytes-smiles
+uz-smiles-plain-V1024-seed1
+uz-smiles-plain-V3072-seed1
+uz-smiles-plain-V8192-seed1
+uz-smiles-batched-eps1-seed1
+uz-smiles-batched-eps8-seed1
+uz-smiles-lap-V8192-b1-seed1
+uz-smiles-thr-tau15-seed1
+uz-smiles-supp-k14-seed1
+uz-bgl-line-plain-V512-seed1
+uz-bgl-line-plain-V4096-seed1
+uz-bgl-line-plain-V32768-seed1
+uz-bgl-line-noisythr-eps1-seed1
+uz-bgl-line-noisythr-eps8-seed1
+uz-bgl-line-thr-tau15-seed1

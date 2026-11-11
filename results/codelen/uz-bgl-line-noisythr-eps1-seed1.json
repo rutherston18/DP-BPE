@@ -1,0 +1,10 @@
+{
+ "tag": "uz-bgl-line-noisythr-eps1-seed1",
+ "domain": "bgl-line",
+ "kn1_bits_per_byte_20k": 3.588435190576101,
+ "kn2_bits_per_byte_20k": 2.263105138239833,
+ "kn3_bits_per_byte_20k": 1.3753899122244637,
+ "kn1_bits_per_byte_100k": 3.58836193095918,
+ "kn2_bits_per_byte_100k": 2.2620196237876145,
+ "kn3_bits_per_byte_100k": 1.368965607625856
+}

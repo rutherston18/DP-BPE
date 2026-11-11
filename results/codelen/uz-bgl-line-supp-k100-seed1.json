@@ -1,0 +1,10 @@
+{
+ "tag": "uz-bgl-line-supp-k100-seed1",
+ "domain": "bgl-line",
+ "kn1_bits_per_byte_20k": 1.8607732183713939,
+ "kn2_bits_per_byte_20k": 1.0947350218055312,
+ "kn3_bits_per_byte_20k": 0.9007936720503524,
+ "kn1_bits_per_byte_100k": 1.8605090393645525,
+ "kn2_bits_per_byte_100k": 1.073442359393165,
+ "kn3_bits_per_byte_100k": 0.8313726985233328
+}

@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from dpbpe import accountant, data, utility
 from dpbpe.bpe import BPETrainer
 from dpbpe.attacks import vocab_overlap, frequency_estimation
-from dpbpe.selectors import Vanilla, LaplaceRNM, ThresholdedLaplaceRNM
+from dpbpe.selectors import Vanilla, LaplaceRNM, ThresholdedLaplaceRNM, MinSupport
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -27,6 +27,8 @@ def make_selector(cfg):
         return Vanilla()
     if m == "laplace":
         return LaplaceRNM(b=cfg["noise_b"], clip_C=cfg["clip_C"])
+    if m == "minsupport":
+        return MinSupport(k=cfg["tau"])
     if m == "laplace_threshold":
         return ThresholdedLaplaceRNM(b=cfg["noise_b"], tau=cfg["tau"], clip_C=cfg["clip_C"],
                                      noisy_threshold=cfg.get("noisy_threshold", False))
@@ -34,12 +36,14 @@ def make_selector(cfg):
 
 
 def _train_one(job):
-    cfg, records, member_ids, seed = job
-    subset = [records[i] for i in member_ids]
+    cfg, records, member_ids, seed = job[:4]
+    forced = job[4] if len(job) > 4 else []
+    subset = [records[i] for i in member_ids] + list(forced)
     if cfg["mechanism"] == "batched":
         from dpbpe.batched import BatchedDPTrainer
         tok = BatchedDPTrainer(vocab_size=cfg["vocab_size"], rounds=cfg["rounds"], k0=cfg["k0"],
-                               sigma=cfg["sigma"], tau=cfg["tau"], seed=seed).train(subset)
+                               sigma=cfg["sigma"], tau=cfg["tau"], seed=seed,
+                               disjoint=cfg.get("batched_disjoint", False)).train(subset)
         return tok.vocab, tok.merges, tok.meta, tok.merge_stats
     tok = BPETrainer(vocab_size=cfg["vocab_size"], selector=make_selector(cfg),
                      clip_C=cfg["clip_C"], seed=seed).train(subset)
@@ -67,7 +71,7 @@ def main():
                         "frequency, the correct undefended baseline). Any C>0 is "
                         "already a defense.")
     p.add_argument("--mechanism", default="vanilla",
-                   choices=["vanilla", "laplace", "laplace_threshold", "batched"])
+                   choices=["vanilla", "laplace", "laplace_threshold", "batched", "minsupport"])
     p.add_argument("--noise-b", type=float, default=1.0)
     p.add_argument("--tau", type=float, default=0.0)
     p.add_argument("--seed", type=int, default=0)
@@ -96,6 +100,14 @@ def main():
                    help="Comma-separated repeat counts, e.g. 1,4,16. Plants a fresh random "
                         "secret, repeated r times, into --canaries-per-r candidate records each.")
     p.add_argument("--canaries-per-r", type=int, default=40)
+    p.add_argument("--canary-g", default="",
+                   help="Comma-separated group sizes, e.g. 1,2,4,8. Plants a fresh secret once "
+                        "into each of g distinct records, --group-canaries-per-g times per g.")
+    p.add_argument("--group-canaries-per-g", type=int, default=30)
+    p.add_argument("--inject-targets", type=int, default=0,
+                   help="Active-adversary test: number of target records that get a secret.")
+    p.add_argument("--inject-copies", type=int, default=0,
+                   help="Records the attacker adds (always trained on) per secret.")
     p.add_argument("--canary-len", type=int, default=8)
     p.add_argument("--noisy-threshold", action="store_true",
                    help="laplace_threshold: compare against tau + Lap(b), not tau.")
@@ -107,6 +119,9 @@ def main():
                    help="batched: number of rounds R (public).")
     p.add_argument("--k0", type=int, default=32,
                    help="batched: most pairs one record may nominate per round.")
+    p.add_argument("--batched-disjoint", action="store_true",
+                   help="batched: within a round keep only merges that do not overlap "
+                        "(post-processing of the released set; same guarantee).")
     p.add_argument("--sigma", type=float, default=0.0,
                    help="batched: Gaussian noise scale (derived when --target-eps is given).")
     p.add_argument("--split", choices=["half", "bernoulli"], default="half",
@@ -128,6 +143,10 @@ def main():
     canary_r = [int(x) for x in a.canary_r.split(",") if x]
     if canary_r:
         cfg.update(canary_r=canary_r, canaries_per_r=a.canaries_per_r, canary_len=a.canary_len)
+    canary_g = [int(x) for x in a.canary_g.split(",") if x]
+    if canary_g:
+        cfg.update(canary_g=canary_g, group_canaries_per_g=a.group_canaries_per_g,
+                   canary_len=a.canary_len)
 
     # Public bound on distinct byte pairs one record can introduce: its length - 1.
     k_max = None
@@ -136,6 +155,8 @@ def main():
                                       max_line_bytes=a.max_line_bytes) - 1
         if canary_r:  # planted copies lengthen a record by at most this much
             k_max += max(canary_r) * (a.canary_len + 1)
+        if canary_g:  # a group canary adds one copy to a record
+            k_max += a.canary_len + 1
     T_max = a.vocab_size - 256
     if a.mechanism == "laplace_threshold" and a.target_eps is not None:
         if k_max is None:
@@ -153,7 +174,8 @@ def main():
             cfg["delta_zcdp"] = prm["delta_zcdp"]
             print(f"derived sigma={a.sigma:.2f} tau={a.tau:.1f} for eps={a.target_eps} "
                   f"delta={a.target_delta} over R={a.rounds} rounds, k0={a.k0}", flush=True)
-        cfg.update(rounds=a.rounds, k0=a.k0, sigma=a.sigma, tau=a.tau, clip_C=1)
+        cfg.update(rounds=a.rounds, k0=a.k0, sigma=a.sigma, tau=a.tau, clip_C=1,
+                   batched_disjoint=a.batched_disjoint)
     tag = a.tag or (f"{a.corpus}-{a.mechanism}-N{a.n_records}-V{a.vocab_size}"
                     f"-S{a.n_shadows}-G{a.group_size}-C{a.clip_C}-seed{a.seed}")
     print(f"=== {tag} ===", flush=True)
@@ -171,6 +193,16 @@ def main():
     if canary_r:
         records, canaries = data.plant_canaries(records, canary_r, a.canaries_per_r,
                                                 a.canary_len, seed=a.seed)
+    forced, itargets = [], None
+    if a.inject_targets:
+        records, forced, itargets = data.plant_injection(records, a.inject_targets, a.inject_copies,
+                                                         a.canary_len, seed=a.seed)
+        cfg.update(inject_targets=a.inject_targets, inject_copies=a.inject_copies)
+    gcanaries = None
+    if canary_g:
+        used = [c["record"] for c in canaries] if canaries else []
+        records, gcanaries = data.plant_group_canaries(records, canary_g, a.group_canaries_per_g,
+                                                       a.canary_len, seed=a.seed, exclude=used)
     R = len(records)
     print(f"corpus: {R} candidate records, {len(heldout)} held-out "
           f"(mean {np.mean([len(r) for r in records]):.1f} bytes/record)", flush=True)
@@ -202,7 +234,7 @@ def main():
 
     need_shadows = a.attacks in ("all", "shadow")
     t0 = time.time()
-    jobs = [(cfg, records, target_members, a.seed * 100003)]
+    jobs = [(cfg, records, target_members, a.seed * 100003, forced)]
     if need_shadows:
         jobs += [(cfg, records, m, a.seed * 100003 + 1 + i) for i, m in enumerate(shadow_members)]
     with ProcessPoolExecutor(max_workers=a.workers) as ex:
@@ -289,6 +321,22 @@ def main():
         member_mask = np.zeros(R, dtype=bool)
         member_mask[target_members] = True
         res_canary = canary.evaluate(target, canaries, member_mask, delta=audit_delta)
+    res_inject = None
+    if itargets:
+        member_mask = np.zeros(R, dtype=bool)
+        member_mask[target_members] = True
+        learned = np.array([len(target.encode(" " + t["secret"])) <= 2 for t in itargets])
+        mem = np.array([bool(member_mask[t["record"]]) for t in itargets])
+        res_inject = {"n_member_targets": int(mem.sum()), "n_nonmember_targets": int((~mem).sum()),
+                      "tpr": float(learned[mem].mean()) if mem.any() else None,
+                      "fpr": float(learned[~mem].mean()) if (~mem).any() else None}
+        res_inject["advantage"] = (res_inject["tpr"] or 0) - (res_inject["fpr"] or 0)
+    res_gcanary = None
+    if gcanaries:
+        from dpbpe.attacks import canary
+        member_mask = np.zeros(R, dtype=bool)
+        member_mask[target_members] = True
+        res_gcanary = canary.evaluate_group(target, gcanaries, member_mask)
 
     tail = [m["clipped_count"] for m in (target.merge_stats or [])][-20:]
     out = {"tag": tag, "config": cfg, "target_meta": target.meta,
@@ -299,6 +347,7 @@ def main():
            "attack_vocab_overlap_causal": res_c,
            "attack_frequency_estimation": res_fe, "freq_est_info": fe_info,
            "utility": util, "accountant": acct, "audit": audit, "canaries": res_canary,
+           "group_canaries": res_gcanary, "injection": res_inject,
            "merge_frontier_median": float(np.median(tail)) if tail else None}
 
     (ROOT / "results").mkdir(exist_ok=True)

@@ -187,6 +187,56 @@ def plant_canaries(recs, r_values, per_r, length=8, seed=0):
     return out, canaries
 
 
+def plant_group_canaries(recs, g_values, per_g, length=8, seed=0, exclude=()):
+    """Group planted-secret test: a fresh random secret is appended once to each
+    of g distinct records (one line each, for multi-line records). This is the
+    case where one person, machine or compound appears in several records, which
+    per-record clipping does not cover: every copy counts once, so the secret's
+    support is the number of member copies. Records already used (`exclude`)
+    are not reused, so different canaries never share a record."""
+    rng = random.Random(f"group-canary-{seed}")
+    out = list(recs)
+    free = [i for i in range(len(recs)) if i not in set(exclude)]
+    rng.shuffle(free)
+    canaries, pos = [], 0
+    for g in g_values:
+        for _ in range(per_g):
+            idx = free[pos:pos + g]
+            pos += g
+            s = "".join(rng.choice(CANARY_ALPHABET) for _ in range(length))
+            for i in idx:
+                lines = out[i].split("\n")
+                j = rng.randrange(len(lines))
+                lines[j] += " " + s
+                out[i] = "\n".join(lines)
+            canaries.append({"records": idx, "secret": s, "g": g})
+    return out, canaries
+
+
+def plant_injection(recs, n_targets, n_copies, length=8, seed=0,
+                    carrier="RAS KERNEL INFO generating core."):
+    """Active-adversary (data-injection) test. For each of `n_targets` target
+    records a fresh random secret is appended once to the target. The attacker
+    also contributes `n_copies` records of its own that contain the same secret
+    (a fixed carrier line plus the secret); these are always in the training
+    data. If the trainer admits any string supported by at least n_copies + 1
+    records, the secret becomes a token exactly when the target is a member.
+    Returns (records, attacker_records, targets)."""
+    rng = random.Random(f"inject-{seed}")
+    out = list(recs)
+    idx = rng.sample(range(len(recs)), n_targets)
+    attacker, targets = [], []
+    for i in idx:
+        s = "".join(rng.choice(CANARY_ALPHABET) for _ in range(length))
+        lines = out[i].split("\n")
+        j = rng.randrange(len(lines))
+        lines[j] += " " + s
+        out[i] = "\n".join(lines)
+        attacker.extend([f"{carrier} {s}"] * n_copies)
+        targets.append({"record": i, "secret": s})
+    return out, attacker, targets
+
+
 def max_record_bytes(name, **kw):
     """Public upper bound on record length in bytes, for the DP delta term."""
     if name == "bgl":

@@ -1,0 +1,10 @@
+{
+ "tag": "uz-smiles-plain-V32768-seed1",
+ "domain": "smiles",
+ "kn1_bits_per_byte_20k": 1.558297451922828,
+ "kn2_bits_per_byte_20k": 1.328089318702743,
+ "kn3_bits_per_byte_20k": 1.32071139908291,
+ "kn1_bits_per_byte_100k": 1.5435806485176415,
+ "kn2_bits_per_byte_100k": 1.1606372915845593,
+ "kn3_bits_per_byte_100k": 1.1283299609252666
+}

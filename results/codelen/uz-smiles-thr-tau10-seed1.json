@@ -1,0 +1,10 @@
+{
+ "tag": "uz-smiles-thr-tau10-seed1",
+ "domain": "smiles",
+ "kn1_bits_per_byte_20k": 1.6611262436192273,
+ "kn2_bits_per_byte_20k": 1.2734035160183883,
+ "kn3_bits_per_byte_20k": 1.236057427291107,
+ "kn1_bits_per_byte_100k": 1.658489716558644,
+ "kn2_bits_per_byte_100k": 1.1440258543851822,
+ "kn3_bits_per_byte_100k": 1.0541454775345684
+}

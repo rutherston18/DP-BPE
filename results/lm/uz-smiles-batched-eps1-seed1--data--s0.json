@@ -1,0 +1,21 @@
+{
+  "bpb": 1.2501963836082413,
+  "steps": 658,
+  "train_time_s": 35.519572019577026,
+  "params": 481280,
+  "train_tokens": 1527900,
+  "budget_tokens": 5394234,
+  "epochs": 3.5279376922573467,
+  "learnable_c10": 0.9236363636363636,
+  "learnable_c100": 0.88,
+  "learnable_c1000": 0.730909090909091,
+  "tag": "uz-smiles-batched-eps1-seed1",
+  "domain": "smiles",
+  "protocol": "data",
+  "lm_seed": 0,
+  "vocab": 532,
+  "lm_train_bytes": 4531950,
+  "eval_bytes": 227051,
+  "lm_bytes_per_token": 2.9661299823286864,
+  "encode_time_s": 8.524457931518555
+}

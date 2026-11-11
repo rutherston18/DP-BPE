@@ -1,0 +1,10 @@
+{
+ "tag": "uz-smiles-supp-k3-seed1",
+ "domain": "smiles",
+ "kn1_bits_per_byte_20k": 1.6041556050101513,
+ "kn2_bits_per_byte_20k": 1.2770901987893604,
+ "kn3_bits_per_byte_20k": 1.2525503317660396,
+ "kn1_bits_per_byte_100k": 1.6005340495740392,
+ "kn2_bits_per_byte_100k": 1.1347559560906917,
+ "kn3_bits_per_byte_100k": 1.0670029010669697
+}

@@ -108,3 +108,22 @@ class ThresholdedLaplaceRNM(LaplaceRNM):
         d["tau"] = self.tau
         d["noisy_threshold"] = self.noisy_threshold
         return d
+
+
+class MinSupport(Selector):
+    """Exact argmax, but stop as soon as the best remaining pair has a count
+    below k. With clipping C = 1 the count is the number of records that
+    contain the pair, so every token is supported by at least k records
+    (Prop. 4.7): Tong et al.'s minimum-count defence, made per record. Not DP."""
+    name = "min_support"
+
+    def __init__(self, k):
+        self.k = float(k)
+
+    def select(self, counts, alive, rng):
+        masked = np.where(alive, counts, -1)
+        best = int(np.argmax(masked))
+        return best if masked[best] >= self.k else None
+
+    def describe(self):
+        return {"selector": self.name, "eps_per_step": 0.0, "min_support": self.k}

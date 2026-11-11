@@ -1,0 +1,18 @@
+{
+  "bpb": 0.6977665093290795,
+  "steps": 1953,
+  "train_time_s": 78.29392600059509,
+  "params": 446080,
+  "train_tokens": 15392923,
+  "budget_tokens": 16000000,
+  "epochs": 1.0393721842173835,
+  "tag": "bytes-bgl-line",
+  "domain": "bgl-line",
+  "protocol": "data",
+  "lm_seed": 0,
+  "vocab": 257,
+  "lm_train_bytes": 15392923,
+  "eval_bytes": 767405,
+  "lm_bytes_per_token": 1.0,
+  "encode_time_s": 5.199530124664307
+}

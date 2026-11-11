@@ -1,0 +1,10 @@
+{
+ "tag": "uz-smiles-batchedD-eps2-seed1",
+ "domain": "smiles",
+ "kn1_bits_per_byte_20k": 2.288835655264493,
+ "kn2_bits_per_byte_20k": 1.438790874595719,
+ "kn3_bits_per_byte_20k": 1.203283364440347,
+ "kn1_bits_per_byte_100k": 2.288530075616594,
+ "kn2_bits_per_byte_100k": 1.4191787149978605,
+ "kn3_bits_per_byte_100k": 1.1201128994790979
+}

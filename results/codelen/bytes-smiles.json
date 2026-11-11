@@ -1,0 +1,10 @@
+{
+ "tag": "bytes-smiles",
+ "domain": "smiles",
+ "kn1_bits_per_byte_20k": 3.8162432943949858,
+ "kn2_bits_per_byte_20k": 2.4485659769849693,
+ "kn3_bits_per_byte_20k": 1.8114854440993742,
+ "kn1_bits_per_byte_100k": 3.8160657981509165,
+ "kn2_bits_per_byte_100k": 2.4481250752081145,
+ "kn3_bits_per_byte_100k": 1.8098993702111135
+}

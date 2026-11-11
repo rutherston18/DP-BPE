@@ -1,0 +1,10 @@
+{
+ "tag": "uz-bgl-line-lap-V32768-b500-seed1",
+ "domain": "bgl-line",
+ "kn1_bits_per_byte_20k": 2.190921501994553,
+ "kn2_bits_per_byte_20k": 1.139969463000449,
+ "kn3_bits_per_byte_20k": 1.0217586734107909,
+ "kn1_bits_per_byte_100k": 2.185765470003464,
+ "kn2_bits_per_byte_100k": 1.0450468728058993,
+ "kn3_bits_per_byte_100k": 0.887004636812702
+}

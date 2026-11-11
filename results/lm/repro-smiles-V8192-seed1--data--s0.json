@@ -1,0 +1,18 @@
+{
+  "bpb": 1.2968265569215638,
+  "steps": 303,
+  "train_time_s": 24.846012830734253,
+  "params": 1461888,
+  "train_tokens": 703164,
+  "budget_tokens": 2482512,
+  "epochs": 3.530010068774852,
+  "tag": "repro-smiles-V8192-seed1",
+  "domain": "smiles",
+  "protocol": "data",
+  "lm_seed": 0,
+  "vocab": 8193,
+  "lm_train_bytes": 4531950,
+  "eval_bytes": 227051,
+  "lm_bytes_per_token": 6.445082512756626,
+  "encode_time_s": 5.6372480392456055
+}

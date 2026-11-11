@@ -1,0 +1,10 @@
+{
+ "tag": "uz-bgl-line-clip1-V16384-seed1",
+ "domain": "bgl-line",
+ "kn1_bits_per_byte_20k": 1.1889440954481412,
+ "kn2_bits_per_byte_20k": 1.006505680372487,
+ "kn3_bits_per_byte_20k": 0.9963004820529833,
+ "kn1_bits_per_byte_100k": 1.185713079729674,
+ "kn2_bits_per_byte_100k": 0.8984293355811434,
+ "kn3_bits_per_byte_100k": 0.8544596747404009
+}

@@ -1,0 +1,95 @@
+% Draft for the end-semester report: Definition 2.2 (Section 2), new Section 5.6, and
+% paragraphs for Sections 4.5 and 5.5. See the project doc for where each piece goes.
+% Numbers are seed 1 unless a seed count is given.
+
+% ---------------------------------------------------------------- Section 2
+\begin{definition}[Trigram code length at a stated budget]
+Let $\tau$ be a tokenizer, $H$ held-out records of the domain and $N$ a number of domain records.
+Fit an interpolated Kneser--Ney trigram model $\hat p_N$ (discount 0.75) on $\tau$ applied to $N$
+domain records, padding each record with two begin symbols and one end symbol. Then
+\[
+\mathrm{TCL@}N(\tau)=\frac{-\sum_{(u,v,w)\in\tau(H)}\log_2\hat p_N(w\mid u,v)}{\mathrm{bytes}(H)+|H|},
+\]
+the end symbol being charged as one byte. Lower is better.
+\end{definition}
+\noindent Tokenization is invertible, so a model with unlimited capacity and data reaches the
+entropy rate of the text under every tokenizer; utility exists only for a limited model and depends
+on how much text it learns from. TCL@$N$ fixes both: a count-based model, and the budget $N$. With no
+context and the tokenizer's own training records it reduces to the unigram code length (UCL), which
+equals tokens per byte times bits per token. We report TCL@20k.
+
+% ---------------------------------------------------------------- Section 5.6
+\subsection{Utility beyond bytes per token}
+\label{sec:utility}
+
+\paragraph{Validation.} For each tokenizer we train a two-layer transformer (width 128, context 128
+tokens) for 3{,}000 steps (at least 34 passes) on 20{,}000 domain records that no tokenizer saw,
+with early stopping on a 5\% split, and report held-out bits per byte; seed-to-seed noise is
+0.004--0.005. On SMILES, over 26 tokenizers, TCL@20k ranks tokenizers like the model (Spearman
+$+0.79$) where bytes per token ranks them in reverse ($-0.82$): on 20{,}000 records the model is best
+at $V=512$ (0.94 bits per byte) and worst at $V=32{,}768$ (1.40). Judging 13 mechanisms against
+plain BPE of the same vocabulary size, TCL@20k agrees with the model on the sign of every comparison
+(Spearman $+0.92$; bytes per token: 85\%, $+0.57$). With five times more data ($N=100{,}000$) the
+best vocabulary moves from $V=512$ to $V=2{,}048$ and TCL@100k still tracks the model ($+0.81$; bytes
+per token $-0.07$). On BGL log lines TCL@20k again tracks the model across vocabulary sizes ($+0.68$;
+bytes per token $+0.12$) and picks the same best vocabulary ($V=2{,}048$); at a fixed size it calls
+3 of 5 comparisons, missing the two at $\eps=1$, where the model's own differences are 0.012--0.023
+bits per byte. TCL@$N$ is therefore validated for ranking tokenizers across vocabulary sizes on two
+corpora and two budgets, and for judging mechanisms at a fixed size on SMILES.
+
+\paragraph{The trade-off redrawn.} Under TCL@20k plain BPE stopped at support $k$ is best for
+$k\approx50$--$100$ records on both corpora; the batched thresholds ($\tau=53$--$317$ on SMILES) sit
+in that range and $k_{\min}(\eps,\delta)$ is 3--14. In this data regime the support that DP demands
+costs almost no utility, and the most leaky vocabularies are also the worst. Every tokenizer trained
+on counts clipped to one per record beats raw-count BPE of the same size by 0.017--0.045 bits per
+byte under the model: clipping helps utility as well as privacy.
+
+\paragraph{What bytes per token hides.} The batched trainer cuts 21\% ($\eps=8$) to 36\% ($\eps=1$)
+of SMILES atoms such as \texttt{Cl} or \texttt{[nH]}, against 1\% for plain BPE (three seeds), and is
+0.018--0.035 bits per byte worse than plain BPE of the same size under the model, four to seven times
+the seed noise. Merges released together overlap (\texttt{(}+\texttt{C} and \texttt{C}+\texttt{l})
+and compete at encoding time. An ablation without privacy isolates the cause: removing the noise
+leaves 15\% of atoms cut, removing the subsampling raises it to 36\%, removing the overlap lowers it
+to 4\%. Removing the noise altogether changes UCL by 0.01: the utility cost of the batched trainer is
+its threshold and its overlap, not its noise.
+
+% ---------------------------------------------------------------- Section 4.5, remark + proposition
+\begin{remark}[A conflict-free round]
+Within a round, keep a released pair $(u,v)$ only if $u$ is not the right half and $v$ not the left
+half of a pair kept earlier in that round; defer the others to the next round. The choice uses only
+the released pairs and their noisy counts, so it is post-processing and Theorem~4.6 is unchanged.
+Over three seeds on SMILES at $\eps=8$ it reaches the same bytes per token (4.23 against 4.26) with
+42\% fewer tokens, cuts 5\% of atoms instead of 21\%, lowers TCL@20k from $1.240\pm0.004$ to
+$1.189\pm0.009$, and matches plain BPE of the same size under the model ($-0.001$ against $-0.018$
+bits per byte).
+\end{remark}
+
+\begin{proposition}[What a round is guaranteed to learn]
+Fix the merges before round $r$; let $h_r(p)$ be the number of records that nominate pair $p$ and
+$m_r$ the number of nominated pairs. With probability at least $1-\beta$ the round releases every
+pair with $h_r(p)\ge\tau+\sigma\bar\Phi^{-1}(\beta/m_r)$ and no pair with
+$h_r(p)\le\tau-\sigma\bar\Phi^{-1}(\beta/m_r)$.
+\end{proposition}
+\begin{proof}
+A pair is missed only if its noise falls below $\tau-h_r(p)$, which has probability
+$\Phi((\tau-h_r(p))/\sigma)$; a union bound over the $m_r$ pairs.
+\end{proof}
+\noindent With Theorem~4.4, tokens below $k_{\min}(\eps,\delta)$ records are out of reach for any
+data-grounded DP trainer and tokens above $\tau+\sigma\bar\Phi^{-1}(\beta/m)$ are guaranteed for the
+batched one: the utility bound the proposal asked for, read off the support--utility curve.
+
+% ---------------------------------------------------------------- Section 5.5 additions
+\paragraph{Secrets shared by several records.} A fresh secret planted once in each of $g$ BGL lines is
+learned by clipped and plain BPE alike once the member copies exceed the last-merge count (from 4 at
+$V=16{,}384$, from 32 at $V=4{,}096$); the batched trainer resists up to 64 at $\eps=8$ and 255 at
+$\eps=1$. Clipping protects against repetition inside one record only.
+
+\paragraph{An attacker who can add data.} A public minimum-support rule gives the same passive
+protection, but not against an adversary who contributes records. If the attacker adds $k-1$ copies
+of a guessed secret, the secret becomes a token exactly when the target record is a member. Pooled
+over three seeds (about 150 member and 150 non-member targets), minimum support $k=107$ yields
+membership for 41\% of member targets and 0\% of non-members (Fisher $p=7\times10^{-23}$); plain BPE
+at $V=16{,}384$, 77\% and 0\%. Against the batched trainer at $\eps=8$ with the same 106 injected
+copies the rates are 51\% and 51\% (advantage $+0.01$). The passive attack is at chance on all of
+them. This is the setting in which the guarantee buys protection that no heuristic in this report
+gives.

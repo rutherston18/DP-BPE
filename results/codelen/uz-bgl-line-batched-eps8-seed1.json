@@ -1,0 +1,10 @@
+{
+ "tag": "uz-bgl-line-batched-eps8-seed1",
+ "domain": "bgl-line",
+ "kn1_bits_per_byte_20k": 2.0469687532666536,
+ "kn2_bits_per_byte_20k": 1.0655350318523253,
+ "kn3_bits_per_byte_20k": 0.9105876280063189,
+ "kn1_bits_per_byte_100k": 2.046431601679993,
+ "kn2_bits_per_byte_100k": 1.0266019661594044,
+ "kn3_bits_per_byte_100k": 0.8275656681692459
+}

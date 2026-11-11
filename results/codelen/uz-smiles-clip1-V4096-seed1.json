@@ -1,0 +1,10 @@
+{
+ "tag": "uz-smiles-clip1-V4096-seed1",
+ "domain": "smiles",
+ "kn1_bits_per_byte_20k": 1.6463095199460527,
+ "kn2_bits_per_byte_20k": 1.271830301418418,
+ "kn3_bits_per_byte_20k": 1.2396114888749101,
+ "kn1_bits_per_byte_100k": 1.6435137826739934,
+ "kn2_bits_per_byte_100k": 1.1389234926865923,
+ "kn3_bits_per_byte_100k": 1.0571425065006264
+}

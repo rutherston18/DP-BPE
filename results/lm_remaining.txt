@@ -1,0 +1,15 @@
+uz-smiles-plain-V32768-seed1 --protocol converged --n-train 100000 --max-steps 3000 --eval-every 250
+uz-smiles-batched-eps8-seed1 --protocol converged --n-train 100000 --max-steps 3000 --eval-every 250
+uz-smiles-batchedD-eps8-seed1 --protocol converged --n-train 100000 --max-steps 3000 --eval-every 250
+uz-smiles-supp-k14-seed1 --protocol converged --n-train 100000 --max-steps 3000 --eval-every 250
+bytes-bgl-line --protocol converged --n-train 20000 --max-steps 3000 --eval-every 250
+uz-bgl-line-plain-V512-seed1 --protocol converged --n-train 20000 --max-steps 3000 --eval-every 250
+uz-bgl-line-plain-V2048-seed1 --protocol converged --n-train 20000 --max-steps 3000 --eval-every 250
+uz-bgl-line-plain-V8192-seed1 --protocol converged --n-train 20000 --max-steps 3000 --eval-every 250
+uz-bgl-line-plain-V32768-seed1 --protocol converged --n-train 20000 --max-steps 3000 --eval-every 250
+uz-bgl-line-batched-eps8-seed1 --protocol converged --n-train 20000 --max-steps 3000 --eval-every 250
+uz-bgl-line-batchedD-eps8-seed1 --protocol converged --n-train 20000 --max-steps 3000 --eval-every 250
+uz-bgl-line-batched-eps1-seed1 --protocol converged --n-train 20000 --max-steps 3000 --eval-every 250
+uz-bgl-line-batchedD-eps1-seed1 --protocol converged --n-train 20000 --max-steps 3000 --eval-every 250
+uz-bgl-line-noisythr-eps8-seed1 --protocol converged --n-train 20000 --max-steps 3000 --eval-every 250
+uz-bgl-line-lap-V8192-b25-seed1 --protocol converged --n-train 20000 --max-steps 3000 --eval-every 250

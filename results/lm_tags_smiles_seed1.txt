@@ -1,0 +1,10 @@
+uz-smiles-plain-V512-seed1
+uz-smiles-plain-V1024-seed1
+uz-smiles-plain-V4096-seed1
+uz-smiles-plain-V16384-seed1
+uz-smiles-clip1-V1024-seed1
+uz-smiles-batched-eps1-seed1
+uz-smiles-batched-eps8-seed1
+uz-smiles-batchedD-eps8-seed1
+uz-smiles-supp-k14-seed1
+bytes-smiles

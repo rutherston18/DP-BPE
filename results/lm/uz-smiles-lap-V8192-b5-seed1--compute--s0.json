@@ -1,0 +1,21 @@
+{
+  "bpb": 1.289671261797955,
+  "steps": 488,
+  "train_time_s": 45.19599366188049,
+  "params": 1461888,
+  "train_tokens": 797738,
+  "budget_tokens": 4000000,
+  "epochs": 5.011289420837418,
+  "learnable_c10": 0.4805947580645161,
+  "learnable_c100": 0.1592741935483871,
+  "learnable_c1000": 0.01688508064516129,
+  "tag": "uz-smiles-lap-V8192-b5-seed1",
+  "domain": "smiles",
+  "protocol": "compute",
+  "lm_seed": 0,
+  "vocab": 8193,
+  "lm_train_bytes": 4531950,
+  "eval_bytes": 227051,
+  "lm_bytes_per_token": 5.681000528995735,
+  "encode_time_s": 6.678180694580078
+}

@@ -1,0 +1,10 @@
+{
+ "tag": "uz-bgl-line-batchedD-eps4-seed1",
+ "domain": "bgl-line",
+ "kn1_bits_per_byte_20k": 2.3874613634087662,
+ "kn2_bits_per_byte_20k": 1.1841486299608643,
+ "kn3_bits_per_byte_20k": 0.9004369192380492,
+ "kn1_bits_per_byte_100k": 2.3872812658123728,
+ "kn2_bits_per_byte_100k": 1.169279218866535,
+ "kn3_bits_per_byte_100k": 0.8558226280603471
+}

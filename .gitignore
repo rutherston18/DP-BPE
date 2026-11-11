@@ -1,2 +1,7 @@
 data/raw/loghub/
 results/loghub_logs/
+.venv/
+colab_export/
+data/raw/lm_cache/
+results/tokenizers/
+results/logs/

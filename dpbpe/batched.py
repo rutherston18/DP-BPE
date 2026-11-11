@@ -31,7 +31,16 @@ from dpbpe.bpe import BPETokenizer
 
 
 class BatchedDPTrainer:
-    def __init__(self, vocab_size, rounds, k0, sigma, tau, per_round=None, seed=0):
+    def __init__(self, vocab_size, rounds, k0, sigma, tau, per_round=None, seed=0, disjoint=False):
+        """`disjoint=True` keeps, within a round, only merges that cannot compete
+        for the same token occurrence: a released pair (u, v) is deferred if u is
+        the right half, or v the left half, of a pair already kept this round
+        (they would overlap on 'x u v' / 'u v y'). Deferred pairs are counted
+        again next round on the new segmentation. The choice uses only the
+        released pairs and their noisy counts, so it is post-processing and the
+        privacy guarantee is unchanged. This is the 'disjoint pairs' step of the
+        original proposal (slide 19)."""
+        self.disjoint = bool(disjoint)
         self.vocab_size = int(vocab_size)
         self.rounds = int(rounds)
         self.k0 = int(k0)
@@ -69,11 +78,18 @@ class BatchedDPTrainer:
             cleared = np.flatnonzero(noisy >= self.tau)
             order = cleared[np.argsort(-noisy[cleared], kind="stable")]
 
-            added = 0
+            added = deferred = 0
+            used_left, used_right = set(), set()
             for i in order:
                 if added >= self.per_round or len(vocab) >= self.vocab_size:
                     break
                 a, b = keys[i]
+                if self.disjoint:
+                    if a in used_right or b in used_left:
+                        deferred += 1
+                        continue
+                    used_left.add(a)
+                    used_right.add(b)
                 new_tok = id_to_bytes[a] + id_to_bytes[b]
                 merges.append((id_to_bytes[a], id_to_bytes[b]))
                 if new_tok not in vocab:           # two pairs can spell the same string
@@ -83,7 +99,7 @@ class BatchedDPTrainer:
                                     "clipped_count": int(counts[i]), "noisy_count": float(noisy[i])})
                 added += 1
             per_round_log.append({"round": rnd, "candidates": len(keys),
-                                  "cleared": int(len(cleared)), "added": added})
+                                  "cleared": int(len(cleared)), "added": added, "deferred": deferred})
 
         # The DP release is the ordered merge list (and the noisy counts of the
         # released pairs). `merge_stats[*]["clipped_count"]` and `round_log` hold
@@ -94,7 +110,8 @@ class BatchedDPTrainer:
             "vocab_size_requested": self.vocab_size, "vocab_size_realised": len(vocab),
             "merges_requested": self.vocab_size - 256, "merges_realised": len(merges),
             "clip_C": 1, "seed": self.seed, "stopped_early": None,
-            "selector": "batched_gaussian", "rounds": self.rounds, "k0": self.k0,
+            "selector": "batched_gaussian" + ("_disjoint" if self.disjoint else ""),
+            "rounds": self.rounds, "k0": self.k0,
             "sigma": self.sigma, "tau": self.tau, "per_round": self.per_round,
             "round_log": per_round_log, "eps_per_step": 0.0,
         }
